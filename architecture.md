@@ -275,6 +275,32 @@ match, a global match and a member report still only ask a moderator; safe
 mode, `report_only`/`none` and the privilege boundaries apply as for any
 strong match.
 
+Since [#89](https://github.com/rafs2006/optimus/pull/89), a ban also clears what
+Discord's own purge missed. Discord runs `delete_message_seconds` in the
+background, so a message posted in the same second or two as the ban (often a
+short text such as "." in another channel) can survive it, and the campaign
+sweep cannot see it because it only knows image detections. In `simple` mode the
+gateway records a short-lived `MessageTrail`
+(`services/gateway/message_trail.py`): IDs only (guild, author, channel,
+message, monotonic time) for every non-bot, non-webhook guild message, held in
+memory for 5 minutes, 20 per author and 50,000 overall with least-recently-active
+eviction; no content, no database, no migration. After a successful ban (the
+automatic coordinator path or **Ban uploader**), `LeftoverCleanup`
+(`shared/leftovers.py`) runs a pass at about 5 and about 30 seconds that deletes
+that user's trail messages inside the purge window, skipping the banned message,
+at most 25 per ban and one cleanup per (guild, user) at a time. Deletes go
+through `ActionExecutor.delete_leftover` (same token bucket, preflight, circuit
+breaker and backoff, but never waiting for a token, so bans and deletes do not
+queue behind it); a 404 is `gone` and never trips the breaker, and a `failed`
+delete is retried on the next pass without using the cap
+(`optimus_ban_leftovers_total{outcome}`). The card adds `cleared N leftover
+message(s) Discord's ban purge missed`. `OPTIMUS_MOD_LEFTOVER_CLEANUP=false` or
+`ban_purge_hours = 0` turns it off. The trail is lost on restart, and in
+`distributed` mode no trail is built, because the gateway, moderation and
+interactions services are separate processes that may not import each other and
+no bus contract carries trail IDs, so only Discord's purge runs there. The 5 s /
+30 s timing has not been measured against live Discord.
+
 Since [#69](https://github.com/rafs2006/optimus/pull/69), the whitelist is
 visible and correctable through `/scamhash whitelist` and
 `/scamhash unwhitelist`, and a scam call (Confirm scam, Review as scam,
@@ -409,6 +435,11 @@ the plan is versioned with the code.
   `docs/capacity.md` and leaves extending the ack deadline while a handler is
   still working as a follow-up to the bus. Should both limits become settings
   when `core/config.py` is split, and should the bus extend in-progress acks?
+- The post-ban leftover cleanup (#89) only runs in `simple` mode. Should
+  `distributed` mode get it, either through a request/reply bus contract that
+  ships trail IDs to moderation or a gateway-side delete outside moderation's
+  rate budget? And do the 5 s / 30 s passes catch Discord's in-flight purge
+  misses in practice (`optimus_ban_leftovers_total` on live traffic)?
 - Is `simple` mode a permanent supported path or a demo? If permanent, it
   deserves its own capacity note in `docs/capacity.md` (currently focused on
   distributed).
@@ -465,3 +496,5 @@ the plan is versioned with the code.
 <!-- decision:rafs2006/optimus#85 --> Applied: a `SCAM` match on the server's own blocklist is never dropped below `mod_queue_threshold` but always queued for review (other match sources keep the bar), and `/scamhash add` treats a copy as already caught only when the scanner would auto-act on it - from #85.
 
 <!-- decision:rafs2006/optimus#87 --> Applied: an own-list `AMBIGUOUS` match is queued for review like a `SCAM` one and counts for the spread rule (default now 2 channels), the OCR/QR risk scan runs on every image whose hash result alone stays below the server's queue bar, and an own-list match plus a critical risk finding auto-acts as `match_and_risk` - from #87.
+
+<!-- decision:rafs2006/optimus#89 --> Applied: after a ban, a 5-minute in-memory trail of message IDs (no content) lets the bot delete the uploader's messages Discord's ban purge missed, at most 25 per ban through the moderation executor's rate budget, in `simple` mode only - from #89.
