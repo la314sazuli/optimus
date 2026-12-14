@@ -22,21 +22,23 @@ from optimus.core.config import Settings
 from optimus.services.detection.matcher import MatchOutcome
 from optimus.services.detection.worker import DetectionWorker, merge_risk
 from optimus.services.moderation.settlement import flagged
-from tests.unit.test_departed_ban_auto_close import _departed, _event, _Harness
+from tests.unit.coordinator_fakes import BanHarness, departed, verdict_event
 from tests.unit.test_riskscan import _event as _image
 from tests.unit.test_riskscan import _findings, _Scanner, _worker
 
 MAYBE = 0.11764705882352933  # the confidence the incident logged
 
 
-def _h(**kw: Any) -> _Harness:
-    kw.setdefault("target", _departed())
-    return _Harness(**kw)
+def _h(**kw: Any) -> BanHarness:
+    kw.setdefault("target", departed())
+    return BanHarness(**kw)
 
 
 def _maybe(message_id: int, channel_id: int = 2, **kw: Any) -> Any:
     kw.setdefault("confidence", MAYBE)
-    return _event(message_id=message_id, channel_id=channel_id, verdict=Verdict.AMBIGUOUS, **kw)
+    return verdict_event(
+        message_id=message_id, channel_id=channel_id, verdict=Verdict.AMBIGUOUS, **kw
+    )
 
 
 # --- moderation: card and spread ---------------------------------------------
@@ -169,7 +171,9 @@ def _critical() -> OcrFindings:
 
 async def test_a_weak_scam_match_with_critical_text_is_banned() -> None:
     h = _h(spread_channels=0)
-    result = await h.coord.handle_verdict(_event(message_id=10, confidence=0.33, ocr=_critical()))
+    result = await h.coord.handle_verdict(
+        verdict_event(message_id=10, confidence=0.33, ocr=_critical())
+    )
     assert h.rest.calls.count("ban_member") == 1
     assert result.success
     (card,) = h.reports
@@ -187,7 +191,7 @@ async def test_a_maybe_match_with_critical_text_is_banned() -> None:
 async def test_high_text_on_a_match_only_asks_a_moderator() -> None:
     h = _h(spread_channels=0)
     high = OcrFindings(risk_level="high", risk_score=5, signals=["claim"])
-    result = await h.coord.handle_verdict(_event(message_id=10, confidence=0.33, ocr=high))
+    result = await h.coord.handle_verdict(verdict_event(message_id=10, confidence=0.33, ocr=high))
     assert result.action is Action.REPORT_ONLY
     assert "ban_member" not in h.rest.calls
 
@@ -195,8 +199,8 @@ async def test_high_text_on_a_match_only_asks_a_moderator() -> None:
 async def test_critical_text_without_an_own_list_match_never_bans() -> None:
     h = _h(spread_channels=0)
     for event in (
-        _event(message_id=10, confidence=0.9, ocr=_critical(), matched_source="global"),
-        _event(
+        verdict_event(message_id=10, confidence=0.9, ocr=_critical(), matched_source="global"),
+        verdict_event(
             message_id=11,
             verdict=Verdict.AMBIGUOUS,
             confidence=0.9,
@@ -213,7 +217,7 @@ async def test_match_and_critical_text_respects_report_only_and_safe_mode() -> N
     for kw in ({"action": Action.REPORT_ONLY}, {"safe_mode": True}):
         h = _h(spread_channels=0, **kw)
         result = await h.coord.handle_verdict(
-            _event(message_id=10, confidence=0.33, ocr=_critical())
+            verdict_event(message_id=10, confidence=0.33, ocr=_critical())
         )
         assert result.action is Action.REPORT_ONLY
         assert "ban_member" not in h.rest.calls

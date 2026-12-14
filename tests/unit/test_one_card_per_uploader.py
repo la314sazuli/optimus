@@ -22,17 +22,21 @@ from optimus.shared.review import (
     merge_reports,
     stored_action_label,
 )
-from tests.unit.test_departed_ban_auto_close import _departed, _event, _Harness
+from tests.unit.coordinator_fakes import BanHarness, departed, verdict_event
 
 
 def _burst() -> list:
-    first = [_event(message_id=3, attachment_id=a, confidence=0.86 + a / 100) for a in range(4)]
-    second = [_event(message_id=11, attachment_id=a, confidence=0.86 + a / 100) for a in range(4)]
+    first = [
+        verdict_event(message_id=3, attachment_id=a, confidence=0.86 + a / 100) for a in range(4)
+    ]
+    second = [
+        verdict_event(message_id=11, attachment_id=a, confidence=0.86 + a / 100) for a in range(4)
+    ]
     return first + second
 
 
 async def test_a_two_post_burst_leaves_one_card_and_one_ban() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     await asyncio.gather(*(h.coord.handle_verdict(e) for e in _burst()))
 
     assert len(h.reports) == 1  # one card for the whole burst
@@ -45,7 +49,7 @@ async def test_a_two_post_burst_leaves_one_card_and_one_ban() -> None:
 
 
 async def test_the_bots_own_rows_are_stored_as_settled() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     await asyncio.gather(*(h.coord.handle_verdict(e) for e in _burst()))
     actions = [a for a, _ok in h.audits]
     assert actions[0] == "auto:delete_ban"
@@ -54,16 +58,16 @@ async def test_the_bots_own_rows_are_stored_as_settled() -> None:
 
 
 async def test_no_cleanup_runs_with_nothing_kept() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     await asyncio.gather(*(h.coord.handle_verdict(e) for e in _burst()))
     # Only the first image's settlement closes cards, keeping its own post.
     assert h.closes == [(1, 42, 3, 0, 100)]
 
 
 async def test_other_uploaders_are_not_held_up() -> None:
-    h = _Harness(target=_departed())
-    other = _event(message_id=20, uploader_id=43)
-    await asyncio.gather(h.coord.handle_verdict(_event()), h.coord.handle_verdict(other))
+    h = BanHarness(target=departed())
+    other = verdict_event(message_id=20, uploader_id=43)
+    await asyncio.gather(h.coord.handle_verdict(verdict_event()), h.coord.handle_verdict(other))
     assert len(h.reports) == 2
     assert not h.coord._uploader_locks  # lock entries are dropped when idle
 
@@ -71,7 +75,7 @@ async def test_other_uploaders_are_not_held_up() -> None:
 async def test_joined_images_do_not_repeat_the_cleanup_counts() -> None:
     # Non-zero sweep and cleanup, as in production: the merged line must show
     # one sweep and one cleanup, not one per image on the card.
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
 
     async def sweep(_event: object) -> SweepOutcome:
         return SweepOutcome(deleted=3, channels=2, harvested=("h1",))

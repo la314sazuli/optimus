@@ -18,25 +18,26 @@ from typing import Any
 from optimus.contracts.events import Action
 from optimus.i18n import translate
 from optimus.shared.review import merge_reports
-from tests.unit.coordinator_fakes import make_target
+from tests.unit.coordinator_fakes import BanHarness, departed, make_target, verdict_event
 from tests.unit.test_confirm_campaign_cleanup import scope as _scope_fixture
-from tests.unit.test_departed_ban_auto_close import _departed, _event, _Harness
 
 
-def _h(**kw: Any) -> _Harness:
-    kw.setdefault("target", _departed())
+def _h(**kw: Any) -> BanHarness:
+    kw.setdefault("target", departed())
     kw.setdefault("spread_channels", 3)
-    return _Harness(**kw)
+    return BanHarness(**kw)
 
 
 def _post(message_id: int, channel_id: int, **kw: Any) -> list:
     return [
-        _event(message_id=message_id, attachment_id=a, channel_id=channel_id, confidence=c, **kw)
+        verdict_event(
+            message_id=message_id, attachment_id=a, channel_id=channel_id, confidence=c, **kw
+        )
         for a, c in enumerate((0.77, 0.57, 0.73, 0.57))
     ]
 
 
-async def _run(h: _Harness, posts: list[list]) -> None:
+async def _run(h: BanHarness, posts: list[list]) -> None:
     for post in posts:
         for e in post:
             await h.coord.handle_verdict(e)

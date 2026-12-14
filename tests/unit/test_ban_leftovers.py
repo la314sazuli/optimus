@@ -26,8 +26,8 @@ from optimus.services.interactions.service import DbDeps
 from optimus.services.moderation.rest_adapter import HikariRestActions
 from optimus.shared.leftovers import LeftoverCleanup, LeftoverOutcome, created_at, with_delete
 from optimus.shared.review import ParsedCustomId, ReviewAction
+from tests.unit.coordinator_fakes import BanHarness, DiscordError, departed, verdict_event
 from tests.unit.interaction_fakes import ADMIN, FakeDeps
-from tests.unit.test_departed_ban_auto_close import _departed, _DiscordError, _event, _Harness
 
 NOW = 1_800_000_000.0  # wall clock of the ban
 GUILD, UPLOADER = 1, 42  # the coordinator fakes' guild and uploader
@@ -200,11 +200,11 @@ class _LeftoverRest:
     async def __call__(self, channel_id: int, message_id: int) -> None:
         self.strict.append((channel_id, message_id))
         if message_id in self.gone:
-            raise _DiscordError(10008, status=404)  # Unknown Message
+            raise DiscordError(10008, status=404)  # Unknown Message
 
 
-def _auto_ban(trail: MessageTrail, strict: _LeftoverRest, **cfg: Any) -> tuple[_Harness, Any]:
-    h = _Harness(target=_departed(), **{"ban_purge_seconds": 86_400, **cfg})
+def _auto_ban(trail: MessageTrail, strict: _LeftoverRest, **cfg: Any) -> tuple[BanHarness, Any]:
+    h = BanHarness(target=departed(), **{"ban_purge_seconds": 86_400, **cfg})
     h.rest.delete_message_strict = strict  # type: ignore[attr-defined]
     cleanup, _ = _cleanup(trail, h.coord._executor.delete_leftover)
     h.coord._leftovers = cleanup
@@ -214,7 +214,7 @@ def _auto_ban(trail: MessageTrail, strict: _LeftoverRest, **cfg: Any) -> tuple[_
 async def test_auto_ban_deletes_the_dot_in_another_channel_and_says_so_on_the_card() -> None:
     strict = _LeftoverRest()
     h, cleanup = _auto_ban(_trail((IMAGE_CHANNEL, IMAGE), (OTHER_CHANNEL, DOT)), strict)
-    await h.coord.handle_verdict(_event(message_id=IMAGE))
+    await h.coord.handle_verdict(verdict_event(message_id=IMAGE))
     (task,) = cleanup._tasks
     assert await task == 1
     assert strict.strict == [(OTHER_CHANNEL, DOT)]
@@ -226,7 +226,7 @@ async def test_auto_ban_deletes_the_dot_in_another_channel_and_says_so_on_the_ca
 async def test_auto_ban_treats_unknown_message_as_already_gone() -> None:
     strict = _LeftoverRest(gone={DOT})
     h, cleanup = _auto_ban(_trail((OTHER_CHANNEL, DOT)), strict)
-    await h.coord.handle_verdict(_event(message_id=IMAGE))
+    await h.coord.handle_verdict(verdict_event(message_id=IMAGE))
     (task,) = cleanup._tasks
     assert await task == 0
     assert strict.strict == [(OTHER_CHANNEL, DOT)]
@@ -236,16 +236,16 @@ async def test_auto_ban_treats_unknown_message_as_already_gone() -> None:
 async def test_no_cleanup_when_purge_hours_is_zero_or_the_ban_failed() -> None:
     strict = _LeftoverRest()
     h, cleanup = _auto_ban(_trail((OTHER_CHANNEL, DOT)), strict, ban_purge_seconds=0)
-    await h.coord.handle_verdict(_event(message_id=IMAGE))
+    await h.coord.handle_verdict(verdict_event(message_id=IMAGE))
     assert cleanup._tasks == set()
 
     h, cleanup = _auto_ban(_trail((OTHER_CHANNEL, DOT)), strict)
 
     async def refused(*_a: Any, **_k: Any) -> None:
-        raise _DiscordError(50013, status=403)
+        raise DiscordError(50013, status=403)
 
     h.rest.ban_member = refused  # type: ignore[method-assign]
-    await h.coord.handle_verdict(_event(message_id=IMAGE))
+    await h.coord.handle_verdict(verdict_event(message_id=IMAGE))
     assert cleanup._tasks == set()
     assert strict.strict == []
 
@@ -318,7 +318,7 @@ async def test_gone_leftovers_never_open_the_shared_circuit_breaker() -> None:
         assert await ex.delete_leftover(GUILD, OTHER_CHANNEL, message) is LeftoverOutcome.GONE
     assert breaker.state is CircuitState.CLOSED
     assert _leftover_metric("gone") == before + 8
-    rest.delete_message_strict.side_effect = _DiscordError(10003, status=404)  # type: ignore[attr-defined]
+    rest.delete_message_strict.side_effect = DiscordError(10003, status=404)  # type: ignore[attr-defined]
     assert await ex.delete_leftover(GUILD, OTHER_CHANNEL, 9) is LeftoverOutcome.GONE  # channel gone
     assert (await ex.execute(_req(key="after"))).success  # the next ban still runs
 

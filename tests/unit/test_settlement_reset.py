@@ -16,11 +16,11 @@ from typing import Any
 from structlog.testing import capture_logs
 
 from optimus.contracts.events import Action
+from tests.unit.coordinator_fakes import BanHarness, departed, verdict_event
 from tests.unit.test_confirm_campaign_cleanup import scope as _scope_fixture
-from tests.unit.test_departed_ban_auto_close import _departed, _event, _Harness
 
 
-def _with_clears(h: _Harness, answer: bool | Exception) -> list[datetime]:
+def _with_clears(h: BanHarness, answer: bool | Exception) -> list[datetime]:
     asked: list[datetime] = []
 
     async def cleared(_guild: int, _uploader: int, since: datetime) -> bool:
@@ -34,11 +34,11 @@ def _with_clears(h: _Harness, answer: bool | Exception) -> list[datetime]:
 
 
 async def test_false_positive_on_the_settled_card_brings_cards_back() -> None:
-    h = _Harness(target=_departed())
-    await h.coord.handle_verdict(_event(message_id=3))
+    h = BanHarness(target=departed())
+    await h.coord.handle_verdict(verdict_event(message_id=3))
     asked = _with_clears(h, True)
     with capture_logs() as logs:
-        result = await h.coord.handle_verdict(_event(message_id=11, matched_source="global"))
+        result = await h.coord.handle_verdict(verdict_event(message_id=11, matched_source="global"))
 
     assert result.action is not Action.DELETE  # not removed quietly
     assert len(h.reports) == 2  # a normal card for a moderator
@@ -52,38 +52,38 @@ async def test_false_positive_on_the_settled_card_brings_cards_back() -> None:
 
 
 async def test_no_clear_keeps_the_quiet_removal() -> None:
-    h = _Harness(target=_departed())
-    await h.coord.handle_verdict(_event(message_id=3))
+    h = BanHarness(target=departed())
+    await h.coord.handle_verdict(verdict_event(message_id=3))
     _with_clears(h, False)
-    result = await h.coord.handle_verdict(_event(message_id=11, matched_source="global"))
+    result = await h.coord.handle_verdict(verdict_event(message_id=11, matched_source="global"))
     assert result.action is Action.DELETE
     assert len(h.reports) == 1
 
 
 async def test_a_failed_check_sends_the_image_to_a_moderator_but_keeps_the_settlement() -> None:
-    h = _Harness(target=_departed())
-    await h.coord.handle_verdict(_event(message_id=3))
+    h = BanHarness(target=departed())
+    await h.coord.handle_verdict(verdict_event(message_id=3))
     _with_clears(h, RuntimeError("db down"))
     with capture_logs() as logs:
-        await h.coord.handle_verdict(_event(message_id=11, matched_source="global"))
+        await h.coord.handle_verdict(verdict_event(message_id=11, matched_source="global"))
     assert len(h.reports) == 2
     assert any(e["event"] == "settlement_check_failed" for e in logs)
     assert (1, 42) in h.coord._settled
 
 
 async def test_late_card_is_left_open_after_a_false_positive() -> None:
-    h = _Harness(target=_departed())
-    h.coord._mark_settled(_event(message_id=3), banned=True)
+    h = BanHarness(target=departed())
+    h.coord._mark_settled(verdict_event(message_id=3), banned=True)
     _with_clears(h, True)
-    await h.coord.handle_verdict(_event(message_id=11, matched_source="global"))
+    await h.coord.handle_verdict(verdict_event(message_id=11, matched_source="global"))
     assert h.closes == []  # the open card stays for a moderator
 
 
 async def test_without_the_hook_nothing_changes() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     h.coord._settlement_cleared = None
-    await h.coord.handle_verdict(_event(message_id=3))
-    result = await h.coord.handle_verdict(_event(message_id=11, matched_source="global"))
+    await h.coord.handle_verdict(verdict_event(message_id=3))
+    result = await h.coord.handle_verdict(verdict_event(message_id=11, matched_source="global"))
     assert result.action is Action.DELETE
 
 

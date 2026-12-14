@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
+
+import fakeredis.aioredis
 
 from optimus.contracts.events import Action, Verdict, VerdictEvent
 from optimus.core.backoff import BackoffPolicy
@@ -11,8 +15,13 @@ from optimus.core.ratelimit import InMemoryRateLimiter, RateLimit
 from optimus.services.moderation.actions import ActionExecutor
 from optimus.services.moderation.boundaries import TargetContext
 from optimus.services.moderation.cooldown import Cooldown
-from optimus.services.moderation.coordinator import GuildModConfig, ModerationCoordinator
+from optimus.services.moderation.coordinator import (
+    CardCleanup,
+    GuildModConfig,
+    ModerationCoordinator,
+)
 from optimus.services.moderation.priority import PriorityDispatcher
+from optimus.services.moderation.sweep import SweepOutcome
 from optimus.shared.review import ReportData
 
 
@@ -144,3 +153,84 @@ def make_target(**kw: object) -> TargetContext:
     }
     base.update(kw)
     return TargetContext(**base)  # type: ignore[arg-type]
+
+
+class DiscordError(Exception):
+    """A Discord HTTP error as the failure classifier reads it: a JSON code and a status."""
+
+    def __init__(self, code: int, status: int = 400) -> None:
+        super().__init__(f"discord error {code}")
+        self.code = code
+        self.status = status
+
+
+def departed() -> TargetContext:
+    """An uploader who already left the server (no roles, banned by id)."""
+    return TargetContext(
+        user_id=42,
+        guild_owner_id=0,
+        bot_user_id=999,
+        is_administrator=False,
+        top_role_position=0,
+        bot_top_role_position=0,
+        in_guild=False,
+    )
+
+
+def verdict_event(message_id: int = 3, attachment_id: int = 1, **kw: Any) -> VerdictEvent:
+    base: dict[str, Any] = {
+        "correlation_id": "c",
+        "occurred_at": datetime.now(UTC),
+        "guild_id": 1,
+        "channel_id": 2,
+        "message_id": message_id,
+        "attachment_id": attachment_id,
+        "uploader_id": 42,
+        "idempotency_key": f"k:{message_id}:{attachment_id}:{kw.get('confirmed_by')}",
+        "verdict": Verdict.SCAM,
+        "confidence": 0.97,
+        "matched_source": "guild",
+        "matched_hash_id": "abcd",
+    }
+    base.update(kw)
+    return VerdictEvent(**base)
+
+
+class BanHarness:
+    """A coordinator that records its reports, audits, card closes and card updates."""
+
+    def __init__(
+        self, *, target: TargetContext | None, action: Action = Action.DELETE_BAN, **cfg: Any
+    ) -> None:
+        self.rest = FakeRest()
+        self.reports: list[ReportData] = []
+        self.audits: list[tuple[str, bool]] = []
+        self.closes: list[tuple[Any, ...]] = []
+        self.updates: list[tuple[int, list[ReportData]]] = []
+
+        async def sweep(_event: VerdictEvent) -> SweepOutcome:
+            return SweepOutcome(deleted=1, channels=1)
+
+        self.coord: ModerationCoordinator = make_coordinator(
+            rest=self.rest,
+            redis=fakeredis.aioredis.FakeRedis(decode_responses=True),
+            cfg=make_cfg(configured_action=action, **cfg),
+            target=target,
+            reports=self.reports,
+            audits=self.audits,
+            sweep=sweep,
+        )
+        self.coord._close_cards = self._close
+        self.coord._update_report = self._update
+        self.coord._audit = self._audit
+
+    async def _audit(self, _event: VerdictEvent, action: str, result: Any) -> int:
+        self.audits.append((action, result.success))
+        return 100 + len(self.audits)
+
+    async def _close(self, *args: Any) -> CardCleanup:
+        self.closes.append(args)
+        return CardCleanup(closed=4, cards_deleted=4, message_ids=(8,))
+
+    async def _update(self, _channel: int, card_id: int, items: Sequence[ReportData]) -> None:
+        self.updates.append((card_id, list(items)))

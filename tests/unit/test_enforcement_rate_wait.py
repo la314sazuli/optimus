@@ -31,7 +31,7 @@ from optimus.services.moderation.actions import (
 from optimus.services.moderation.cooldown import Cooldown
 from optimus.shared.failures import FailureKind, classify
 from optimus.shared.outcomes import ActionResult, Step
-from tests.unit.test_departed_ban_auto_close import _departed, _event, _Harness
+from tests.unit.coordinator_fakes import BanHarness, departed, verdict_event
 from tests.unit.test_moderation_actions import _FakeRest
 
 
@@ -203,7 +203,7 @@ async def test_a_long_retry_after_is_not_slept_through_inline(monkeypatch: Any) 
 # --- 4. The coordinator retries an enforcement that ended rate_limited -----
 
 
-def _flaky_execute(h: _Harness, fails: int) -> list[str]:
+def _flaky_execute(h: BanHarness, fails: int) -> list[str]:
     real = h.coord._executor.execute
     keys: list[str] = []
 
@@ -218,12 +218,12 @@ def _flaky_execute(h: _Harness, fails: int) -> list[str]:
 
 
 async def test_rate_limited_auto_enforcement_is_retried_with_a_fresh_key() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     h.coord._requeue_attempts = 2
     h.coord._requeue_delay = 0.0
     keys = _flaky_execute(h, fails=1)
 
-    result = await h.coord.handle_verdict(_event())
+    result = await h.coord.handle_verdict(verdict_event())
 
     assert result.success
     assert len(keys) == 2
@@ -235,12 +235,12 @@ async def test_rate_limited_auto_enforcement_is_retried_with_a_fresh_key() -> No
 
 
 async def test_retries_are_bounded() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     h.coord._requeue_attempts = 2
     h.coord._requeue_delay = 0.0
     keys = _flaky_execute(h, fails=99)
 
-    result = await h.coord.handle_verdict(_event())
+    result = await h.coord.handle_verdict(verdict_event())
 
     assert result.detail == "rate_limited"
     assert len(keys) == 3
@@ -248,7 +248,7 @@ async def test_retries_are_bounded() -> None:
 
 
 async def test_other_failures_are_not_retried() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     h.coord._requeue_attempts = 2
     h.coord._requeue_delay = 0.0
     calls = 0
@@ -259,12 +259,12 @@ async def test_other_failures_are_not_retried() -> None:
         return ActionResult(req.action, success=False, detail="missing_permissions:50013")
 
     h.coord._executor.execute = execute  # type: ignore[method-assign]
-    await h.coord.handle_verdict(_event())
+    await h.coord.handle_verdict(verdict_event())
     assert calls == 1
 
 
 async def test_a_step_level_429_is_retried_too() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
     h.coord._requeue_attempts = 1
     h.coord._requeue_delay = 0.0
     fails = [_RateLimitedError(MAX_RETRY_AFTER_SECONDS + 50)]
@@ -275,7 +275,7 @@ async def test_a_step_level_429_is_retried_too() -> None:
         h.rest.calls.append("ban_member")
 
     h.rest.ban_member = ban  # type: ignore[method-assign]
-    result = await h.coord.handle_verdict(_event())
+    result = await h.coord.handle_verdict(verdict_event())
     assert result.success
     assert "ban_member" in h.rest.calls
 
@@ -284,20 +284,20 @@ async def test_a_step_level_429_is_retried_too() -> None:
 
 
 async def test_failed_ban_does_not_claim_the_departed_uploader_was_banned() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
 
     async def execute(req: ActionRequest) -> ActionResult:
         return ActionResult(req.action, success=False, detail="rate_limited")
 
     h.coord._executor.execute = execute  # type: ignore[method-assign]
-    await h.coord.handle_verdict(_event())
+    await h.coord.handle_verdict(verdict_event())
     (card,) = h.reports
     assert "delete_ban (failed: rate_limited)" in card.action_taken
     assert translate("report.boundary_departed_banned", "en") not in card.action_taken
 
 
 async def test_refused_ban_step_does_not_claim_the_ban_either() -> None:
-    h = _Harness(target=_departed())
+    h = BanHarness(target=departed())
 
     class _ForbiddenError(Exception):
         code = 50013
@@ -307,14 +307,14 @@ async def test_refused_ban_step_does_not_claim_the_ban_either() -> None:
         raise _ForbiddenError
 
     h.rest.ban_member = ban  # type: ignore[method-assign]
-    result = await h.coord.handle_verdict(_event())
+    result = await h.coord.handle_verdict(verdict_event())
     assert any(s.step is Step.BAN and not s.success for s in result.steps)
     assert translate("report.boundary_departed_banned", "en") not in h.reports[0].action_taken
 
 
 async def test_successful_ban_still_says_banned_by_user_id() -> None:
-    h = _Harness(target=_departed())
-    await h.coord.handle_verdict(_event())
+    h = BanHarness(target=departed())
+    await h.coord.handle_verdict(verdict_event())
     assert translate("report.boundary_departed_banned", "en") in h.reports[0].action_taken
 
 
