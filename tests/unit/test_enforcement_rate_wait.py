@@ -63,7 +63,7 @@ class _RateLimitedError(Exception):
 def _executor(
     limiter: object, *, wait: float = 0.0, refill: float = 100.0, redis: object | None = None
 ) -> tuple[ActionExecutor, _FakeRest]:
-    from optimus.services.moderation.service import _ActionIdempotency
+    from optimus.services.moderation.actions import ActionIdempotency
 
     redis = redis or fakeredis.aioredis.FakeRedis(decode_responses=True)
     rest = _FakeRest()
@@ -72,7 +72,7 @@ def _executor(
         limiter,  # type: ignore[arg-type]
         bot_user_id=999,
         rate=RateLimit(capacity=1.0, refill_rate=refill),
-        idempotency_acquire=_ActionIdempotency(redis).acquire,
+        idempotency_acquire=ActionIdempotency(redis).acquire,
         dm_cooldown=Cooldown(redis, window_seconds=3600),
         breaker=CircuitBreaker(),
         backoff=BackoffPolicy(base=0.001, max_delay=0.002, max_attempts=3),

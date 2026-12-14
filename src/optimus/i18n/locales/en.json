@@ -29,6 +29,7 @@
     "boundary_unverified": "{action} skipped: could not verify the uploader's roles",
     "spread_channels": "near match posted in {channels} channels within {minutes} min",
     "match_and_risk": "blocklist match + scam text (OCR critical)",
+    "leftovers_cleared": "cleared {count} leftover message(s) Discord's ban purge missed",
     "boundary_refused_guild_owner": "{action} refused: the uploader owns this server",
     "boundary_refused_administrator": "{action} refused: the uploader is an administrator",
     "boundary_refused_role_hierarchy": "{action} refused: the uploader's top role is at or above Optimus's (moderators and most bots are)",

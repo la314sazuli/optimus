@@ -54,7 +54,7 @@ from optimus.db.repositories import (
     GuildRepository,
     ModActionRepository,
 )
-from optimus.services.moderation.actions import ActionExecutor
+from optimus.services.moderation.actions import ActionExecutor, ActionIdempotency
 from optimus.services.moderation.boundaries import TargetContext
 from optimus.services.moderation.clears import cleared_channels_query, settlement_cleared_query
 from optimus.services.moderation.cooldown import Cooldown
@@ -67,6 +67,7 @@ from optimus.services.moderation.priority import PriorityDispatcher
 from optimus.services.moderation.sweep import CampaignSweeper, SweepOutcome
 from optimus.services.moderation.targets import resolve_target
 from optimus.shared.actors import SYSTEM_ACTOR
+from optimus.shared.leftovers import LeftoverCleanup, with_delete
 from optimus.shared.outcomes import ActionResult
 from optimus.shared.permissions import PermissionProbe
 from optimus.shared.review import AUTO_ACTION_PREFIX, ReportData
@@ -147,6 +148,7 @@ def build_coordinator(
     bot_user_id: int,
     rate_limiter: RateLimiter | None = None,
     bus: Bus | None = None,
+    leftovers: LeftoverCleanup | None = None,
 ) -> tuple[ModerationCoordinator, PriorityDispatcher[ActionResult]]:
     """Wire a :class:`ModerationCoordinator` from settings and shared clients.
 
@@ -166,7 +168,7 @@ def build_coordinator(
             fallback=InMemoryRateLimiter(),
         )
     cooldown = Cooldown(redis, window_seconds=settings.mod_dm_cooldown_seconds)
-    guard = _ActionIdempotency(redis)
+    guard = ActionIdempotency(redis)
 
     breaker = CircuitBreaker(
         failure_threshold=settings.mod_circuit_failure_threshold,
@@ -383,20 +385,9 @@ def build_coordinator(
         campaign_window_seconds=settings.mod_sweep_window_hours * 3600,
         requeue_attempts=settings.mod_action_requeue_attempts,
         requeue_delay_seconds=settings.mod_action_requeue_delay_seconds,
+        leftovers=with_delete(leftovers, executor.delete_leftover),
     )
     return coordinator, dispatcher
-
-
-class _ActionIdempotency:
-    """SET NX guard for action execution (separate keyspace from detection)."""
-
-    def __init__(self, redis: object, *, ttl_seconds: int = 86_400) -> None:
-        self._redis = redis
-        self._ttl = ttl_seconds
-
-    async def acquire(self, key: str) -> bool:
-        result = await self._redis.set(key, "1", nx=True, ex=self._ttl)  # type: ignore[attr-defined]
-        return result is True or result == "OK"
 
 
 async def _post_report(  # pragma: no cover

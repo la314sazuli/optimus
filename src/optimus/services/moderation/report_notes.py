@@ -16,6 +16,7 @@ from optimus.i18n import translate
 from optimus.services.moderation.settlement import banned
 from optimus.services.moderation.sweep import SweepOutcome
 from optimus.shared.outcomes import ActionResult
+from optimus.shared.review import ReportData
 
 _log = get_logger(__name__)
 
@@ -133,3 +134,14 @@ def action_note(
     if cleared:
         note = f"{note} — cleared {cleared} other report(s) from this uploader"
     return note
+
+
+def leftovers_note(data: ReportData, count: int, locale: str) -> str:
+    """``data``'s ``Action:`` text plus "cleared N leftover messages" after a ban.
+
+    The ban cleanup (:mod:`optimus.shared.leftovers`) finishes about half a
+    minute after the card is posted, so its count is appended to the card then,
+    the same way the sweep's "purged N more" note is shown.
+    """
+    note = translate("report.leftovers_cleared", locale, count=count)
+    return f"{data.action_taken} — {note}" if data.action_taken else note

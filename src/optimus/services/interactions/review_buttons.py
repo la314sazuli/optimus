@@ -15,6 +15,7 @@ from typing import Any
 from optimus.core.logging import get_logger
 from optimus.db.models import GuildHash, GuildWhitelist
 from optimus.services.interactions.attachment_hash import AttachmentHashError
+from optimus.services.interactions.ban_cleanup import LeftoverSink, ban_on_card
 from optimus.services.interactions.handlers import (
     DetectionFacts,
     ImageHashes,
@@ -419,18 +420,16 @@ async def _dismiss(card: _Card) -> InteractionResponse:
 
 async def _ban_uploader(card: _Card) -> InteractionResponse:
     config = await card.deps.get_config(card.guild_id)
-    purge_hours = min(int(config.get("ban_purge_hours", 24)), 168)  # Discord caps at 7d
+    purge = min(int(config.get("ban_purge_hours", 24)), 168) * 3600  # Discord caps at 7d
+    reason = reasons.confirmed_reason(card.detection_id)
     banned = False
     for uploader_id in card.uploaders():
-        banned = (
-            await card.deps.rest_ban(
-                card.guild_id,
-                uploader_id,
-                reason=reasons.confirmed_reason(card.detection_id),
-                purge_seconds=purge_hours * 3600,
-            )
-            or banned
-        )
+        if await card.deps.rest_ban(card.guild_id, uploader_id, reason=reason, purge_seconds=purge):
+            banned = True
+            if isinstance(card.deps, LeftoverSink):
+                card.deps.clear_leftovers(
+                    ban_on_card(card.guild_id, uploader_id, purge, config, card.ctx.card_message_id)
+                )
     if not banned:
         return InteractionResponse("button.action_failed")
     await card.mark_all("banned", "review.ban_uploader")

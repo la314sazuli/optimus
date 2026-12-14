@@ -44,6 +44,10 @@ see image attachments in messages.
   processing.
 - **Message text.** The Bot reads message content only to find image
   attachments. Message text is not stored.
+- **Recent message IDs.** For about 5 minutes the Bot keeps, in memory only, the
+  server, author, channel and message IDs of recent messages, so that after a
+  ban it can delete messages the ban's own purge missed. No content is kept,
+  nothing is written to disk, and the IDs expire on their own.
 
 ## What we store
 

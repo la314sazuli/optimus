@@ -34,12 +34,14 @@ from optimus.core.guild_config import GuildConfig, GuildConfigCache
 from optimus.core.health import HealthServer
 from optimus.core.logging import configure_logging, correlation_context, get_logger
 from optimus.core.readiness import nats_check, redis_check, shards_check
+from optimus.core.sharding import shard_start_kwargs
 from optimus.services.gateway.extract import (
     Attachment,
     IncomingMessage,
     build_events,
     extract_image_urls_from_content,
 )
+from optimus.services.gateway.message_trail import MessageTrail
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -82,24 +84,6 @@ def _embed_image_urls(embeds: Iterable[hikari.Embed]) -> tuple[str, ...]:
         if embed.thumbnail is not None and embed.thumbnail.url:
             urls.append(embed.thumbnail.url)
     return tuple(urls)
-
-
-def shard_start_kwargs(settings: Settings) -> dict[str, object]:
-    """Build the sharding kwargs for :meth:`hikari.GatewayBot.start`.
-
-    Returns an empty dict when neither setting is configured so hikari keeps its
-    automatic single-process behavior (zero change for small deployments). When
-    ``shard_count`` is set the whole fleet agrees on the total; when
-    ``shard_ids`` is also set this replica runs only that subset, enabling one
-    process per shard subset. Validation of the relationship between the two
-    lives in :class:`~optimus.core.config.Settings`.
-    """
-    kwargs: dict[str, object] = {}
-    if settings.shard_count is not None:
-        kwargs["shard_count"] = settings.shard_count
-    if settings.shard_ids is not None:
-        kwargs["shard_ids"] = list(settings.shard_ids)
-    return kwargs
 
 
 def _update_may_have_images(msg: hikari.PartialMessage) -> bool:
@@ -248,8 +232,10 @@ class GatewayService:
         fetch_message: FetchMessage | None = None,
         history: HistoryReader | None = None,
         has_review_channel: HasReviewChannel | None = None,
+        trail: MessageTrail | None = None,
     ) -> None:
         self._settings = settings
+        self._trail = trail
         self._bus = bus
         self._config = config_cache
         self._health = health
@@ -271,7 +257,10 @@ class GatewayService:
 
     async def on_message(self, event: hikari.GuildMessageCreateEvent) -> None:
         """Filter and publish image events for one message."""
-        await self._scan(to_incoming(event), trigger="create")
+        msg = to_incoming(event)
+        if self._trail is not None:  # IDs only, for the post-ban cleanup
+            self._trail.record(msg)
+        await self._scan(msg, trigger="create")
 
     async def on_message_update(self, event: hikari.GuildMessageUpdateEvent) -> None:
         """Scan edited messages: only images not already published for this message.

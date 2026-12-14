@@ -9,29 +9,7 @@ from typing import Self
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
-def _parse_shard_ids(raw: str) -> tuple[int, ...]:
-    """Parse a shard-id spec into a sorted, de-duplicated tuple.
-
-    Accepts comma-separated ids and inclusive ranges, e.g. ``"0,1,2"`` or
-    ``"0-3"`` or ``"0-1,4,6-7"``. Whitespace is ignored. Ids are non-negative
-    (a leading ``-`` is read as a range separator); an inverted range
-    (``"3-1"``) raises :class:`ValueError`.
-    """
-    ids: set[int] = set()
-    for part in raw.split(","):
-        token = part.strip()
-        if not token:
-            continue
-        if "-" in token:
-            lo_str, _, hi_str = token.partition("-")
-            lo, hi = int(lo_str.strip()), int(hi_str.strip())
-            if lo > hi:
-                raise ValueError(f"inverted shard-id range: {token!r}")
-            ids.update(range(lo, hi + 1))
-        else:
-            ids.add(int(token))
-    return tuple(sorted(ids))
+from optimus.core.sharding import parse_shard_ids
 
 
 class Mode(StrEnum):
@@ -344,6 +322,10 @@ class Settings(BaseSettings):
     mod_sweep_window_hours: int = Field(default=24, ge=1, le=168)
     #: Hard cap on messages examined per sweep, bounding the REST burst.
     mod_sweep_max_messages: int = Field(default=500, ge=1, le=5000)
+    #: After a ban, delete the uploader's text and image messages that slipped
+    #: past Discord's purge (see ``services/gateway/message_trail.py``). Needs
+    #: the gateway in the same process; ``ban_purge_hours = 0`` turns it off.
+    mod_leftover_cleanup: bool = True
 
     # Spread across channels. A near or AMBIGUOUS match on this server's own
     # list only asks a moderator. When the same uploader posts such matches in
@@ -501,7 +483,7 @@ class Settings(BaseSettings):
             stripped = value.strip()
             if not stripped:
                 return None
-            parsed = _parse_shard_ids(stripped)
+            parsed = parse_shard_ids(stripped)
             if not parsed:
                 raise ValueError("shard_ids resolved to an empty set")
             return parsed

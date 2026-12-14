@@ -29,6 +29,7 @@
     "boundary_unverified": "{action} preskočeno: nije moguće proveriti uloge pošiljaoca",
     "spread_channels": "slično poklapanje objavljeno u {channels} kanala za {minutes} min",
     "match_and_risk": "poklapanje sa crnom listom + tekst prevare (OCR kritično)",
+    "leftovers_cleared": "obrisano {count} zaostalih poruka koje Discord nije uklonio banom",
     "boundary_refused_guild_owner": "{action} odbijeno: pošiljalac je vlasnik ovog servera",
     "boundary_refused_administrator": "{action} odbijeno: pošiljalac je administrator",
     "boundary_refused_role_hierarchy": "{action} odbijeno: najviša uloga pošiljaoca je jednaka ili iznad uloge Optimusa (moderatori i većina botova)",

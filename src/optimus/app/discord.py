@@ -30,9 +30,10 @@ from optimus.core.guild_config import GuildConfigCache
 from optimus.core.logging import get_logger
 from optimus.core.ratelimit import InMemoryRateLimiter
 from optimus.core.readiness import shards_check
+from optimus.core.sharding import shard_start_kwargs
 from optimus.db.repositories import DetectionRepository, GuildRepository
 from optimus.services.gateway.access_watch import AccessWatcher
-from optimus.services.gateway.bot import GATEWAY_INTENTS, GatewayService, shard_start_kwargs
+from optimus.services.gateway.bot import GATEWAY_INTENTS, GatewayService
 from optimus.services.gateway.permission_probe import CachePermissionProbe, to_overwrites
 from optimus.services.gateway.watchdog import GatewayWatchdog
 from optimus.services.interactions.service import InteractionService, respond_to_interaction
@@ -130,6 +131,7 @@ async def run_discord_edges(  # pragma: no cover - requires a live gateway
         fetch_message=_fetch_message,
         history=_RestHistoryReader(),
         has_review_channel=_has_review_channel,
+        trail=app.trail,
     )
 
     async def _rescan(guild_id: int, channel_ids: Sequence[int]) -> None:
@@ -289,6 +291,8 @@ async def run_discord_edges(  # pragma: no cover - requires a live gateway
         # message, Ban/Unban act on the uploader, and member-report cards
         # (filed without hashes by design) re-fetch the attachment to hash it.
         rest=HikariRestActions(bot.rest),
+        # Ban uploader shares the automatic ban's cleanup and rate budget.
+        leftovers=app.leftovers,
         # Same probe as enforcement, so the reply a moderator sees and the
         # action the bot later attempts agree about what is possible.
         probe=probe,

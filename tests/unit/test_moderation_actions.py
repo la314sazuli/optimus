@@ -59,9 +59,9 @@ def _executor(
     capacity: float = 5.0,
     breaker: CircuitBreaker | None = None,
 ) -> ActionExecutor:
-    from optimus.services.moderation.service import _ActionIdempotency
+    from optimus.services.moderation.actions import ActionIdempotency
 
-    guard = _ActionIdempotency(redis)
+    guard = ActionIdempotency(redis)
     return ActionExecutor(
         rest,
         InMemoryRateLimiter(),

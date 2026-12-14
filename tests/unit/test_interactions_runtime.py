@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import hikari
 import pytest
 
+from optimus.services.interactions import card_fold
 from optimus.services.interactions import service as interaction_service
 
 RESPONSE_MESSAGE = "Configuration updated."
@@ -156,18 +157,18 @@ def test_folding_an_already_folded_card_keeps_both_decisions() -> None:
     card.embeds = [hikari.Embed(description=first, url="https://discord.com/x")]
     second = "✅ **Confirm scam** — handled by <@2>"
 
-    folded = interaction_service.folded_card_embed(card, second)
+    folded = card_fold.folded_card_embed(card, second)
     assert folded.description == f"{first}\n{second}"
 
     card.embeds = [folded]
-    again = interaction_service.folded_card_embed(card, second)
+    again = card_fold.folded_card_embed(card, second)
     assert again.description == f"{first}\n{second}"
 
 
 def test_folding_a_card_without_embeds_still_shows_the_decision() -> None:
     card = MagicMock()
     card.embeds = []
-    folded = interaction_service.folded_card_embed(card, "note")
+    folded = card_fold.folded_card_embed(card, "note")
     assert folded.description == "note"
 
 

@@ -49,6 +49,10 @@ class HikariRestActions:
         with contextlib.suppress(hikari.NotFoundError):
             await self._rest.delete_message(channel_id, message_id)
 
+    async def delete_message_strict(self, channel_id: int, message_id: int) -> None:
+        """Delete a message and let a 404 raise, so a caller can tell it was already gone."""
+        await self._rest.delete_message(channel_id, message_id)
+
     async def timeout_member(
         self, guild_id: int, user_id: int, seconds: int, reason: str = ""
     ) -> None:

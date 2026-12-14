@@ -7,6 +7,7 @@ from typing import Any
 
 from optimus.db.models import GuildHash, GuildWhitelist
 from optimus.services.interactions.attachment_hash import AttachmentHashes
+from optimus.services.interactions.ban_cleanup import BanCleanup
 from optimus.services.interactions.handlers import (
     ChannelCreation,
     DetectionFacts,
@@ -98,6 +99,8 @@ class FakeDeps:
         self.deleted_messages: list[tuple[int, int]] = []
         self.bans: list[dict[str, Any]] = []
         self.unbans: list[tuple[int, int]] = []
+        #: Post-ban cleanups the Ban uploader button asked for.
+        self.leftover_cleanups: list[BanCleanup] = []
         self.detection_actions: list[tuple[int, str]] = []
         self.backfilled_hashes: list[tuple[int, dict[str, int]]] = []
         self.whitelisted: list[GuildWhitelist] = []
@@ -373,6 +376,9 @@ class FakeDeps:
             {"guild_id": guild_id, "user_id": user_id, "reason": reason, "purge": purge_seconds}
         )
         return True
+
+    def clear_leftovers(self, ban: BanCleanup) -> None:
+        self.leftover_cleanups.append(ban)
 
     async def rest_unban(self, guild_id: int, user_id: int, *, reason: str) -> bool:
         if not self._rest_unban_ok:

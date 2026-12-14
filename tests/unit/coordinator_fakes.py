@@ -82,14 +82,14 @@ def make_coordinator(
     dispatcher: PriorityDispatcher | None = None,
     sweep: object | None = None,
 ) -> ModerationCoordinator:
-    from optimus.services.moderation.service import _ActionIdempotency
+    from optimus.services.moderation.actions import ActionIdempotency
 
     executor = ActionExecutor(
         rest,
         InMemoryRateLimiter(),
         bot_user_id=999,
         rate=RateLimit(capacity=10.0, refill_rate=0.001),
-        idempotency_acquire=_ActionIdempotency(redis).acquire,
+        idempotency_acquire=ActionIdempotency(redis).acquire,
         dm_cooldown=Cooldown(redis, window_seconds=3600),
         breaker=CircuitBreaker(),
         backoff=BackoffPolicy(base=0.001, max_delay=0.002, max_attempts=2),

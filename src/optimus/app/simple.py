@@ -61,12 +61,14 @@ from optimus.db.engine import SessionScope, create_engine, create_session_factor
 from optimus.db.repositories import DeploymentBootRepository
 from optimus.services.detection.service import DetectionService
 from optimus.services.detection.service import build_service as build_detection
+from optimus.services.gateway.message_trail import MessageTrail, build_trail
 from optimus.services.ingest.service import _handle as ingest_handle
 from optimus.services.ingest.service import build_worker as build_ingest
 from optimus.services.ingest.worker import IngestWorker
 from optimus.services.moderation.priority import PriorityDispatcher
 from optimus.services.moderation.service import ModerationService, build_coordinator
 from optimus.services.scheduler.service import SchedulerService
+from optimus.shared.leftovers import LeftoverCleanup
 from optimus.shared.outcomes import ActionResult
 
 _log = get_logger(__name__)
@@ -97,6 +99,9 @@ class SimpleApp:
     _stop: asyncio.Event = field(default_factory=asyncio.Event)
     _consumer_tasks: list[asyncio.Task[None]] = field(default_factory=list)
     _scheduler_tasks: list[asyncio.Task[None]] = field(default_factory=list)
+    #: Recent message ids for the post-ban cleanup; ``None`` when it is off.
+    trail: MessageTrail | None = None
+    leftovers: LeftoverCleanup | None = None
 
     @classmethod
     async def build(
@@ -134,6 +139,7 @@ class SimpleApp:
             settings, bus, store, session_scope_factory=scope, enable_swarm=False
         )
 
+        trail, leftovers = build_trail(settings.mod_leftover_cleanup)
         coordinator, dispatcher = build_coordinator(
             settings,
             scope,
@@ -142,6 +148,7 @@ class SimpleApp:
             bot_user_id=bot_user_id,
             rate_limiter=InMemoryRateLimiter(),
             bus=bus,
+            leftovers=leftovers,
         )
         moderation = ModerationService(settings, bus, coordinator, scope)
 
@@ -177,6 +184,8 @@ class SimpleApp:
             ingest_worker=ingest_worker,
             _scope=scope,
             _rest=rest,
+            trail=trail,
+            leftovers=leftovers,
         )
 
     def start_pipeline(self) -> None:
@@ -254,6 +263,8 @@ class SimpleApp:
         all_tasks = self._consumer_tasks + self._scheduler_tasks
         if all_tasks:
             await asyncio.gather(*all_tasks, return_exceptions=True)
+        if self.leftovers is not None:
+            await self.leftovers.aclose()
         with contextlib.suppress(Exception):
             await self.dispatcher.stop()
         await self.engine.dispose()

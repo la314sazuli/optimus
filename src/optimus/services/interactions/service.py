@@ -60,6 +60,8 @@ from optimus.services.interactions.attachment_hash import (
     FetchFn,
     hash_attachment,
 )
+from optimus.services.interactions.ban_cleanup import BanCleanup, schedule_ban_cleanup
+from optimus.services.interactions.card_fold import fold_card
 from optimus.services.interactions.commands import is_enabled
 from optimus.services.interactions.handlers import (
     ChannelCreation,
@@ -83,6 +85,7 @@ from optimus.services.interactions.logic import (
 from optimus.services.interactions.review_buttons import handle_review_button
 from optimus.services.interactions.review_target import review_options
 from optimus.shared.explain import explain_preflight
+from optimus.shared.leftovers import LeftoverCleanup
 from optimus.shared.permissions import (
     AccessReport,
     ChannelInventory,
@@ -94,7 +97,6 @@ from optimus.shared.permissions import (
 )
 from optimus.shared.review import (
     ReportData,
-    build_folded_embed,
     decode_custom_id,
     stored_action_label,
 )
@@ -241,8 +243,10 @@ class DbDeps:
         rest: ModerationRest | None = None,
         probe: PermissionProbe | None = None,
         inventory: ChannelInventory | None = None,
+        leftovers: LeftoverCleanup | None = None,
     ) -> None:
         self._session = session
+        self._leftovers = leftovers
         self._rl = rate_limiter
         self._settings = settings
         self._appeal_cooldown = appeal_cooldown_seconds
@@ -686,6 +690,11 @@ class DbDeps:
             return False
         return True
 
+    def clear_leftovers(self, ban: BanCleanup) -> None:
+        # Not transactional: the ban already landed, so this runs at once.
+        if self._leftovers is not None:
+            schedule_ban_cleanup(self._leftovers, self._rest, ban)
+
     async def rest_unban(self, guild_id: int, user_id: int, *, reason: str) -> bool:
         if self._rest is None:
             return False
@@ -1091,8 +1100,10 @@ class InteractionService:
         config_cache: GuildConfigCache | None = None,
         on_review_channel_linked: ReviewChannelLinkedHook | None = None,
         fetch_import: ImportFetchFn | None = None,
+        leftovers: LeftoverCleanup | None = None,
     ) -> None:
         self._scope = scope
+        self._leftovers = leftovers
         self._rl = rate_limiter
         self._settings = settings
         self._fetch = fetch
@@ -1193,6 +1204,7 @@ class InteractionService:
                         rest=self._rest,
                         probe=self._probe,
                         inventory=self._inventory,
+                        leftovers=self._leftovers,
                     )
                     response: InteractionResponse = await call(deps)
             except OperationalError as exc:
@@ -1657,7 +1669,7 @@ async def respond_to_interaction(service: InteractionService, interaction: Any) 
 
     Review-card buttons are acknowledged as an update of the card itself, not
     with a new message: a decision folds the card in place (see
-    :func:`_fold_card`), and that folded card *is* the confirmation -- every
+    :func:`fold_card`), and that folded card *is* the confirmation -- every
     moderator in the review channel sees it, and nobody collects one private
     "done" message per press. Only a refusal or failure still answers the
     clicker privately. Everything else (slash commands, appeal and other
@@ -1684,7 +1696,7 @@ async def respond_to_interaction(service: InteractionService, interaction: Any) 
 
     message, attachment_body, card_note = await run_interaction(service, interaction)
     if card_note:
-        await _fold_card(interaction, card_note, log_context)
+        await fold_card(interaction, card_note, log_context)
         if on_card:
             return
     if not message:
@@ -1709,45 +1721,6 @@ async def respond_to_interaction(service: InteractionService, interaction: Any) 
             await interaction.edit_initial_response(message)
     except Exception:
         _log.exception("interaction_edit_failed", **log_context)
-
-
-async def _fold_card(interaction: Any, card_note: str, log_context: dict[str, Any]) -> None:
-    """Collapse the review card to its title plus who decided what, without buttons.
-
-    The card lives in the shared review channel, so the folded line is what
-    tells the *other* moderators the report is dealt with, and removing the
-    buttons keeps a settled card from being acted on twice. A misclick is
-    corrected by reopening the card with ``/queue detection:<number>``.
-    Best-effort: any REST failure (card deleted, missing permission) is
-    logged without failing the interaction -- the decision is already saved.
-    """
-    card = getattr(interaction, "message", None)
-    if card is None:  # pragma: no cover - slash commands have no source message
-        return
-    try:
-        await card.edit(content=None, embeds=[folded_card_embed(card, card_note)], components=[])
-    except Exception:
-        _log.warning("card_fold_failed", **log_context)
-
-
-def folded_card_embed(card: Any, card_note: str) -> Any:
-    """The folded embed for ``card`` after a decision described by ``card_note``.
-
-    Keeps the card's title (number, verdict, image count) and its link to the
-    scanned message. A card that is already folded -- two moderators pressing
-    at once -- keeps its text and gains the second line, so neither decision
-    disappears from the channel.
-    """
-    embeds = list(getattr(card, "embeds", None) or [])
-    first = embeds[0] if embeds else None
-    title = getattr(first, "title", None)
-    url = getattr(first, "url", None)
-    if title is None and first is not None and getattr(first, "description", None):
-        body = str(first.description)
-        if card_note not in body:
-            body = f"{body}\n{card_note}"
-        return build_folded_embed(None, body, url)
-    return build_folded_embed(title, card_note, url)
 
 
 def _component_context(interaction: Any) -> InteractionContext:  # pragma: no cover - hikari glue

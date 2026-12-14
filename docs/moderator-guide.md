@@ -65,7 +65,7 @@ the image is gone — screenshot it first if you need to keep it.
 | **Confirm scam** | Adds the image's hash to this server's blocklist (future reposts are caught automatically), deletes the offending message, and marks the detection confirmed. Works even for member reports, which are filed without hashes: the bot re-fetches the image, hashes it, and stores it. Any whitelist entry that covers the image is removed, and the folded card says how many. |
 | **False positive** | Whitelists the image so it is never flagged again (the folded card names the new entry, e.g. `#40`), reverses the recorded action, and — if the uploader was banned and you have **Ban Members** — unbans them. Without Ban Members the ban stays, and the card says so, so someone who has it can press **Unban**. |
 | **Dismiss** | Closes the card and teaches the detector nothing: no hash blocked, no image whitelisted, no action taken or reversed. Use it for a mistaken member report — the one case where you want the report gone but do not want the image made permanently exempt. |
-| **Ban uploader** | Bans the uploader and purges their recent messages (`ban_purge_hours`, default 24h, Discord cap 7 days). If Discord refuses (role hierarchy, missing Ban Members), you get an explicit error — never a silent failure. |
+| **Ban uploader** | Bans the uploader and purges their recent messages (`ban_purge_hours`, default 24h, Discord cap 7 days). A few seconds later the bot also deletes anything the purge missed (see "Leftover messages after a ban"). If Discord refuses (role hierarchy, missing Ban Members), you get an explicit error — never a silent failure. |
 | **Unban** | Lifts the uploader's ban. |
 | **Whitelist image** | Whitelists the image without touching the detection or the uploader. The folded card names the new entry. |
 
@@ -98,6 +98,17 @@ Notes on cards:
   own action also settles the campaign the way a Confirm does: the uploader's
   other open cards are closed and their reposts of blocklisted images are
   deleted without a card.
+
+  **Leftover messages after a ban.** Discord's ban purge (`ban_purge_hours`)
+  runs in the background and can miss a message the user posted in the same
+  second or two, often a short text message such as "." in another channel.
+  The bot remembers the IDs (never the text) of each member's messages for
+  5 minutes, and about 5 and 30 seconds after any ban it makes (an automatic
+  one or **Ban uploader**) it deletes what the purge missed in any channel:
+  messages inside the purge window, at most 25 per ban. The card then says
+  "cleared N leftover message(s)". Nothing runs when `ban_purge_hours` is
+  `0`. The host can turn it off with `OPTIMUS_MOD_LEFTOVER_CLEANUP=false`. It
+  only works when the bot runs as one process (simple mode, the default).
 
   **One uploader, one card.** However many posts a scam account spreads
   across the server at once, the review channel keeps a single card for it:

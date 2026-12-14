@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
@@ -20,8 +21,10 @@ from prometheus_client import Counter
 
 from optimus.contracts.events import Action, VerdictEvent
 from optimus.core.logging import get_logger
+from optimus.services.moderation import report_notes
 from optimus.services.moderation.actions import ActionExecutor, ActionRequest
 from optimus.services.moderation.boundaries import BoundaryRefusal, TargetContext, check_target
+from optimus.services.moderation.keyed_lock import KeyedLock, keyed_lock
 from optimus.services.moderation.policy import (
     MATCH_AND_RISK,
     QUEUED_FOR_REVIEW,
@@ -49,6 +52,7 @@ from optimus.shared import reasons
 from optimus.shared.actors import SYSTEM_ACTOR
 from optimus.shared.explain import explain_result
 from optimus.shared.failures import classify
+from optimus.shared.leftovers import LeftoverCleanup
 from optimus.shared.outcomes import ActionResult
 from optimus.shared.permissions import PermissionProbe
 from optimus.shared.review import AUTO_ACTION_PREFIX, ReportData
@@ -180,14 +184,6 @@ class _Campaign:
 
 
 @dataclass(slots=True)
-class _KeyedLock:
-    """A per-message lock plus how many callers hold or await it."""
-
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    users: int = 0
-
-
-@dataclass(slots=True)
 class _OpenCard:
     """A card already posted for a message, which later images join."""
 
@@ -224,8 +220,10 @@ class ModerationCoordinator:
         campaign_window_seconds: int = 24 * 3600,
         requeue_attempts: int = 0,
         requeue_delay_seconds: float = 0.0,
+        leftovers: LeftoverCleanup | None = None,
     ) -> None:
         self._config = config
+        self._leftovers = leftovers
         #: Extra tries for an enforcement that ended ``rate_limited`` (0 = off,
         #: the default for direct construction in tests).
         self._requeue_attempts = max(0, requeue_attempts)
@@ -245,11 +243,11 @@ class ModerationCoordinator:
         #: Cards that later images of the same message join, keyed by
         #: (guild, message, decided).
         self._open_cards: OrderedDict[tuple[int, int, bool], _OpenCard] = OrderedDict()
-        self._card_locks: dict[tuple[int, int], _KeyedLock] = {}
+        self._card_locks: dict[tuple[int, int], KeyedLock] = {}
         #: One verdict at a time per uploader, so a burst across channels
         #: settles once: the first image bans and posts the card, the rest
         #: find the uploader settled and only add to that card.
-        self._uploader_locks: dict[tuple[int, int], _KeyedLock] = {}
+        self._uploader_locks: dict[tuple[int, int], KeyedLock] = {}
         # After a moderator confirms an uploader, their other open cards are
         # closed and their later blocklisted posts are deleted without a card
         # of their own (counted on the confirmed card instead).
@@ -288,7 +286,7 @@ class ModerationCoordinator:
         settlement then removed the other's card. One at a time, the first
         image settles the uploader and every later one joins its card.
         """
-        async with self._keyed_lock(self._uploader_locks, (event.guild_id, event.uploader_id)):
+        async with keyed_lock(self._uploader_locks, (event.guild_id, event.uploader_id)):
             return await self._handle_verdict(event)
 
     async def _handle_verdict(self, event: VerdictEvent) -> ActionResult:
@@ -369,7 +367,31 @@ class ModerationCoordinator:
             spread=spread,
             corroborated=outcome.reason == MATCH_AND_RISK,
         )
+        if self._leftovers is not None and banned(result):
+            self._leftovers.schedule(
+                event.guild_id,
+                event.uploader_id,
+                purge_seconds=cfg.ban_purge_seconds,
+                skip=(event.message_id,),
+                on_cleared=functools.partial(self._leftovers_cleared, event, cfg),
+            )
         return result
+
+    async def _leftovers_cleared(self, event: VerdictEvent, cfg: GuildModConfig, n: int) -> None:
+        """Add "cleared N leftover messages" to the ban's card once the cleanup ran."""
+        g, m, u = event.guild_id, event.message_id, event.uploader_id
+        # Under the uploader's lock, so an image joining the card meanwhile
+        # cannot overwrite the note with the items it read before.
+        async with keyed_lock(self._uploader_locks, (g, u)):
+            card = self._campaigns.get((g, u)) or self._open_cards.get((g, m, False))
+            if card is None or not card.items or self._update_report is None:
+                return
+            note = report_notes.leftovers_note(card.items[0], n, cfg.locale)
+            card.items = [replace(card.items[0], action_taken=note), *card.items[1:]]
+            decided = self._open_cards.get((g, m, True))
+            if decided is not None and decided.card_id == card.card_id:
+                decided.items = list(card.items)  # a later image joining keeps the note
+            await self._update_report(card.channel_id, card.card_id, card.items)
 
     async def _spread_channels(
         self, event: VerdictEvent, cfg: GuildModConfig, outcome: PolicyOutcome
@@ -661,7 +683,7 @@ class ModerationCoordinator:
             data = replace(data, decided_by=event.confirmed_by)
         elif auto:
             data = replace(data, auto_handled=True)
-        async with self._keyed_lock(self._card_locks, key):
+        async with keyed_lock(self._card_locks, key):
             if decided:
                 # The open card is settled now; later images must not reopen it.
                 stale = self._open_cards.pop((event.guild_id, event.message_id, False), None)
@@ -866,30 +888,6 @@ class ModerationCoordinator:
                 store.pop(key, None)
             self._banned_uploaders.discard(key)
         return not cleared
-
-    @contextlib.asynccontextmanager
-    async def _keyed_lock(
-        self, locks: dict[tuple[int, int], _KeyedLock], key: tuple[int, int]
-    ) -> AsyncIterator[None]:
-        """Serialise work per key: card posting per message, verdicts per uploader.
-
-        Without the card lock, two images of one post finishing together
-        would both see "no card yet" and post two. Keyed rather than global
-        so one busy campaign does not queue every other server behind it. The
-        lock entry is dropped once nobody holds or waits on it.
-        """
-        entry = locks.setdefault(key, _KeyedLock())
-        entry.users += 1
-        try:
-            async with entry.lock:
-                yield
-        finally:
-            # Counted rather than ``lock.locked()``: right after a release the
-            # lock reads unlocked while a waiter is still about to take it, and
-            # dropping the entry then would hand a newcomer a second lock.
-            entry.users -= 1
-            if entry.users == 0:
-                del locks[key]
 
     def _remember_card(
         self, key: tuple[int, int, bool], channel_id: int, card_id: int, data: ReportData

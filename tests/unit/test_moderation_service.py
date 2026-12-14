@@ -227,11 +227,11 @@ async def test_build_coordinator_wires_circuit_settings(scope: SessionScope) -> 
 def test_action_idempotency_guard_acquires_once() -> None:
     import asyncio
 
-    from optimus.services.moderation.service import _ActionIdempotency
+    from optimus.services.moderation.actions import ActionIdempotency
 
     async def run() -> None:
         redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        guard = _ActionIdempotency(redis)
+        guard = ActionIdempotency(redis)
         assert await guard.acquire("k") is True
         assert await guard.acquire("k") is False  # second claim within TTL is denied
         await redis.aclose()

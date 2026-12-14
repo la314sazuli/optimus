@@ -14,6 +14,9 @@ work on somebody. Images are the only thing it acts on.
 - **Not your text.** Discord hands the bot the whole message so it can find the
   attachments and links in it, but no message content is stored, logged, or
   shown to a moderator. Nothing is kept of what you wrote.
+- **For 5 minutes, which messages you posted where.** Only message and channel
+  IDs, kept in the bot's memory, so that if you are banned for a scam the bot
+  can delete the messages Discord's ban purge missed. Then they are forgotten.
 - **Not your DMs.** Optimus only sees channels inside the server.
 - When the bot first joins a server it also takes a pass over recent history,
   because scam waves usually start before somebody installs a bot.
