@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from optimus.hashing.brand_owned import BRAND_OWNED_DOMAINS
 from optimus.hashing.unicode_fold import skeleton
 
@@ -80,7 +82,40 @@ def is_lookalike(
             )
         domain = folded
 
-    return _first_label_match(domain, official)
+    return _first_label_match(domain, official) or _inner_label_match(domain, official)
+
+
+# Second-level labels under a two-letter country code that are a public
+# suffix themselves (``co.uk``, ``com.br``): the label before them is the one
+# a registrant picks. A short list, not the Public Suffix List: a miss only
+# means one more label is judged, and that label is a generic word.
+_SECOND_LEVEL = frozenset({"ac", "co", "com", "edu", "gov", "ltd", "ne", "net", "or", "org"})
+_TOKEN_SPLIT_RE = re.compile(r"[-0-9]+")
+
+
+def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
+    """An official domain whose brand a label behind the first one carries.
+
+    ``login.perplexity-claim.com`` hides the brand from the first-label rule
+    behind a throwaway subdomain. Every label but the public suffix is judged,
+    but only a brand that is a whole hyphen- or digit-delimited token of a
+    label holding more than the brand counts: ``ollama`` (``llama``),
+    ``googleapis`` and a bare ``midjourney.app`` are not lures. Sorted, as in
+    ``_first_label_match``, so the domain named is stable.
+    """
+    labels = domain.split(".")
+    keep = len(labels) - 1
+    if keep >= 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
+        keep -= 1
+    tokenised = [(label, _TOKEN_SPLIT_RE.split(label)) for label in labels[1:keep]]
+    for real in sorted(official):
+        brand = real.split(".")[0]
+        if len(brand) < 5:
+            continue
+        for label, tokens in tokenised:
+            if label != brand and brand in tokens:
+                return real
+    return None
 
 
 def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
