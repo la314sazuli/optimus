@@ -66,9 +66,18 @@ def is_lookalike(
     # mapped brand still matches.
     folded = skeleton(domain)
     if folded != domain:
-        parent = _official_parent(folded, official) or _official_parent(folded, owned)
+        parent = _official_parent(folded, official)
         if parent:
             return parent
+        # A homoglyph of a brand-owned domain: name the official brand it
+        # passes for (the one in its leading labels, else the owner's).
+        owner = _official_parent(folded, owned)
+        if owner:
+            return (
+                _owned_subdomain_match(folded, owner, official)
+                or _first_label_match(owner, official)
+                or owner
+            )
         domain = folded
 
     return _first_label_match(domain, official)
