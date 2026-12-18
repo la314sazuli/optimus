@@ -411,11 +411,17 @@ def _has_untrusted_url(urls: list[str] | None) -> bool:
     return any(not _is_trusted_url(url) for url in urls or ())
 
 
+# Label separators IDNA maps to ".", so each can end a fully qualified host.
+_ROOT_DOTS = ".\u3002\uff0e\uff61"
+
+
 def normalize_domain(url: str) -> str:
     """Extract the bare domain from a URL: lowercase, strip www., punycode.
 
     The trailing root dot of a fully qualified host ("openai.com.") is
-    dropped: browsers and DNS open it as the same host.
+    dropped: browsers and DNS open it as the same host. So are the
+    ideographic and fullwidth stops IDNA maps to it ("openai.com\u3002"), and
+    a bare "www." stays empty rather than reading as the host "www".
     """
     if not url.startswith(("http://", "https://")):
         url = "http://" + url
@@ -423,8 +429,8 @@ def normalize_domain(url: str) -> str:
         domain = urlparse(url).hostname
         if domain is None:
             return ""
-        domain = domain.lower().rstrip(".")
-        if domain.startswith("www."):
+        domain = domain.lower().rstrip(_ROOT_DOTS)
+        if domain.startswith("www.") or domain == "www":
             domain = domain[4:]
         return domain.encode("idna").decode("ascii")
     except (UnicodeError, ValueError):
