@@ -11,7 +11,7 @@ patched so no Tesseract binary is needed, and everything after runs for real.
 
 from __future__ import annotations
 
-import time
+from collections.abc import Callable
 
 import pytest
 
@@ -24,6 +24,8 @@ from optimus.hashing.ocr_extract import (
     normalize_domain,
 )
 from optimus.services.detection import riskscan
+
+LinearTime = Callable[[Callable[[int], object], int], None]
 
 
 def _analyze_ocr(monkeypatch: pytest.MonkeyPatch, text: str) -> dict[str, object]:
@@ -162,19 +164,13 @@ def test_genuine_idn_and_clean_text_not_flagged(text: str) -> None:
 # --- Performance -----------------------------------------------------------
 
 
-def test_long_cjk_run_extracts_in_linear_time() -> None:
+def test_long_cjk_run_extracts_in_linear_time(assert_linear_time: LinearTime) -> None:
     # Before the patch CJK never entered the label class, so this took ~15ms.
     # With [^\W_] labels and no length bound it is quadratic: ~3s at 8000.
     # A DNS label is at most 63 characters; bounding the label repetition to
     # that keeps extraction linear for any script.
-    text = "\u5b57-" * 8000
-    start = time.perf_counter()
-    extract_urls(_repair_urls(text))
-    assert time.perf_counter() - start < 0.5
+    assert_linear_time(lambda n: extract_urls(_repair_urls("\u5b57-" * n)), 8000)
 
 
-def test_long_hyphenated_ascii_run_extracts_in_linear_time() -> None:
-    text = "a-" * 8000
-    start = time.perf_counter()
-    extract_urls(_repair_urls(text))
-    assert time.perf_counter() - start < 0.5
+def test_long_hyphenated_ascii_run_extracts_in_linear_time(assert_linear_time: LinearTime) -> None:
+    assert_linear_time(lambda n: extract_urls(_repair_urls("a-" * n)), 8000)

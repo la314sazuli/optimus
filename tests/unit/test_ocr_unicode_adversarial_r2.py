@@ -7,13 +7,15 @@ truncation the original zero-width bypass relied on.
 
 from __future__ import annotations
 
-import time
+from collections.abc import Callable
 
 import pytest
 
 from optimus.hashing import ocr_extract
 from optimus.hashing.ocr_extract import _repair_urls, extract_urls, is_lookalike, normalize_domain
 from optimus.services.detection import riskscan
+
+LinearTime = Callable[[Callable[[int], object], int], None]
 
 
 def _lookalike_targets(text: str) -> set[str]:
@@ -56,12 +58,9 @@ def test_many_labels_extracts_whole_host() -> None:
     assert _ELEVEN_LABELS in urls
 
 
-def test_many_short_labels_still_linear() -> None:
+def test_many_short_labels_still_linear(assert_linear_time: LinearTime) -> None:
     # The fix for the cap must keep the dotted-run case fast.
-    text = "a." * 20000
-    start = time.perf_counter()
-    extract_urls(_repair_urls(text))
-    assert time.perf_counter() - start < 0.5
+    assert_linear_time(lambda n: extract_urls(_repair_urls("a." * n)), 20000)
 
 
 # --- Letters outside the allow-list split the host -------------------------

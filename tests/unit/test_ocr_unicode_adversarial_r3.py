@@ -8,13 +8,15 @@ payloads) is affected.
 
 from __future__ import annotations
 
-import time
+from collections.abc import Callable
 
 import pytest
 
 from optimus.hashing import ocr_extract
 from optimus.hashing.ocr_extract import _repair_urls, extract_urls, is_lookalike, normalize_domain
 from optimus.services.detection import riskscan
+
+LinearTime = Callable[[Callable[[int], object], int], None]
 
 
 def _lookalike_targets(text: str) -> set[str]:
@@ -61,11 +63,8 @@ def test_combining_mark_does_not_split_bare_qr_payload(
     assert any(entry.endswith("\u2192 perplexity.ai") for entry in findings.lookalike_domains)
 
 
-def test_long_run_of_marks_stays_fast() -> None:
-    text = "\u20d0" * 40000
-    start = time.perf_counter()
-    extract_urls(_repair_urls(text))
-    assert time.perf_counter() - start < 1.0
+def test_long_run_of_marks_stays_fast(assert_linear_time: LinearTime) -> None:
+    assert_linear_time(lambda n: extract_urls(_repair_urls("\u20d0" * n)), 40000)
 
 
 # --- Dash lookalikes -------------------------------------------------------

@@ -17,7 +17,7 @@ from optimus.hashing.ocr_metrics import record_ocr_run
 from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 
 # URL extraction lives in its own module; re-exported for callers here.
-from optimus.hashing.url_extract import _HOST_CHAR, _URL_TLDS
+from optimus.hashing.url_extract import HOST_CHAR, URL_TLDS
 from optimus.hashing.url_extract import extract_urls as extract_urls
 
 # Phishing signal engine — weighted rules with risk scoring.
@@ -99,16 +99,16 @@ _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"hxxps?://", re.I), "https://"),
     # Ideographic full stops are IDNA label separators, but also CJK sentence
     # punctuation: rejoined only in front of a real domain ending.
-    (re.compile(r"[\u3002\uff61](?=(?:" + _URL_TLDS + r")\b)", re.I), "."),
+    (re.compile(r"[\u3002\uff61](?=(?:" + URL_TLDS + r")\b)", re.I), "."),
     (re.compile(r"\s*\[\.\]\s*"), "."),
     (re.compile(r"\s*\(\.\)\s*"), "."),
     (re.compile(r"\s*[\[(]dot[\])]\s*", re.I), "."),
-    (re.compile(r"\s+dot\s+(?=(?:" + _URL_TLDS + r")\b)", re.I), "."),
+    (re.compile(r"\s+dot\s+(?=(?:" + URL_TLDS + r")\b)", re.I), "."),
     # Space *before* the dot is an OCR split ("openai . com"); a dot followed
     # only by a space is a sentence end ("Thanks. Support is ...") and is kept.
-    (re.compile(r"\s+\.\s*(?=(?:" + _URL_TLDS + r")\b)", re.I), "."),
+    (re.compile(r"\s+\.\s*(?=(?:" + URL_TLDS + r")\b)", re.I), "."),
     # "openai.com / login" -> "openai.com/login", only right after an ending.
-    (re.compile(r"\b(" + _URL_TLDS + r")\s+/\s*", re.I), r"\1/"),
+    (re.compile(r"\b(" + URL_TLDS + r")\s+/\s*", re.I), r"\1/"),
 )
 
 # Hyphen lookalikes (OCR output, verbatim QR text) inside a word. Read both
@@ -117,7 +117,7 @@ _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
 # the lure it ends with. Prose dashes between spaces ("pages 10\u201312 \u2013
 # see") never match; the em dash and horizontal bar are punctuation and are
 # not hyphen lookalikes ("Visit\u2014openai.com").
-_HYPHEN_LOOKALIKE = re.compile(f"[\u2010-\u2013\u2212\u30fc](?<={_HOST_CHAR}.)(?={_HOST_CHAR})")
+_HYPHEN_LOOKALIKE = re.compile(f"[\u2010-\u2013\u2212\u30fc](?<={HOST_CHAR}.)(?={HOST_CHAR})")
 
 # Sites whose appearance in a screenshot is not, by itself, a reason for
 # suspicion: the official AI sites (which the lookalike check protects) and

@@ -13,7 +13,7 @@ patched so no Tesseract binary is needed, and everything after runs for real.
 
 from __future__ import annotations
 
-import time
+from collections.abc import Callable
 
 import pytest
 
@@ -26,6 +26,8 @@ from optimus.hashing.ocr_extract import (
     normalize_domain,
 )
 from optimus.services.detection import riskscan
+
+LinearTime = Callable[[Callable[[int], object], int], None]
 
 
 def _scan_qr(monkeypatch: pytest.MonkeyPatch, payload: str) -> riskscan.OcrFindings | None:
@@ -147,16 +149,16 @@ def test_ordinary_non_latin_prose_yields_no_urls() -> None:
 
 
 @pytest.mark.parametrize(
-    "text",
-    ["a." * 8000, "\u0430." * 8000, "a." * 8000 + "1", "a-" * 8000],
+    ("unit", "tail"),
+    [("a.", ""), ("\u0430.", ""), ("a.", "1"), ("a-", "")],
     ids=["ascii dots", "cyrillic dots", "dots then digit", "ascii hyphens"],
 )
-def test_dotted_run_without_ending_extracts_in_linear_time(text: str) -> None:
+def test_dotted_run_without_ending_extracts_in_linear_time(
+    unit: str, tail: str, assert_linear_time: LinearTime
+) -> None:
     # Quadratic on origin/main too (~14s for "a." * 8000): every start position
     # rescanned the rest of the run looking for an ending.
-    start = time.perf_counter()
-    extract_urls(_repair_urls(text))
-    assert time.perf_counter() - start < 0.5
+    assert_linear_time(lambda n: extract_urls(_repair_urls(unit * n + tail)), 8000)
 
 
 def test_host_with_many_labels_is_extracted_whole() -> None:

@@ -14,7 +14,7 @@ import unicodedata
 # Covers the common generic endings, the country codes scam links lean on, and
 # the cheap endings phishing kits favour. Addresses with http(s):// or www.
 # match whatever their ending.
-_URL_TLDS = (
+URL_TLDS = (
     "com|net|org|edu|gov|info|biz|io|ai|co|me|gg|app|dev|xyz|top|site|online|"
     "shop|store|live|link|click|lol|fun|vip|pro|club|tech|space|website|icu|"
     "buzz|rest|cfd|sbs|monster|cyou|bond|life|world|today|news|support|help|"
@@ -25,8 +25,8 @@ _URL_TLDS = (
 # What a scheme-less address may end in: any two letters (every country code,
 # which covers shorteners like goo.gl, is.gd, rb.gy and phishing on .lt, .es
 # ...), or one of the longer endings above, plus forms.gle. Kept separate from
-# _URL_TLDS so the defang rejoins below stay on the curated list.
-_URL_ENDINGS = r"[a-z]{2}|" + "|".join(t for t in _URL_TLDS.split("|") if len(t) > 2) + "|gle"
+# URL_TLDS so the defang rejoins below stay on the curated list.
+_URL_ENDINGS = r"[a-z]{2}|" + "|".join(t for t in URL_TLDS.split("|") if len(t) > 2) + "|gle"
 
 _ENDING_RE = re.compile(f"(?:{_URL_ENDINGS})", re.IGNORECASE)
 
@@ -89,11 +89,11 @@ def _combining_mark_ranges() -> list[tuple[int, int]]:
 _NO_SPACE_SCRIPTS = _char_class(_NO_SPACE_RANGES)
 _MARKS = _char_class(_combining_mark_ranges())
 # A letter or digit outside those scripts, or a combining mark.
-_HOST_CHAR = f"(?:(?![{_NO_SPACE_SCRIPTS}])[^\\W_]|[{_MARKS}])"
+HOST_CHAR = f"(?:(?![{_NO_SPACE_SCRIPTS}])[^\\W_]|[{_MARKS}])"
 # A DNS label is at most 63 characters. Taken possessively, like the run
 # below: a label never gives characters back, so a long "a-a-a-..." costs one
 # bounded attempt instead of a backtracking search.
-_LABEL = f"{_HOST_CHAR}(?:{_HOST_CHAR}|-){{0,62}}+"
+_LABEL = f"{HOST_CHAR}(?:{HOST_CHAR}|-){{0,62}}+"
 
 _URL_RE = re.compile(
     r"https?://[^\s<>'\"]+"
@@ -107,7 +107,7 @@ _URL_RE = re.compile(
     rf"|(?:(?<![^\W_]|[{_MARKS}-])|(?<=[{_NO_SPACE_SCRIPTS}]))-*+(?P<host>{_LABEL}(?:\.{_LABEL})++)",
     re.IGNORECASE,
 )
-_HOST_CHAR_RE = re.compile(_HOST_CHAR)
+_HOST_CHAR_RE = re.compile(HOST_CHAR)
 # A bare host's path, attached in _bare_host only when the host is kept
 # whole: in the pattern it let a rejected run ("Visit.Now") swallow the real
 # host after it ("/perplexity-claim.com").
