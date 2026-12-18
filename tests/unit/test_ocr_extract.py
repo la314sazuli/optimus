@@ -53,14 +53,16 @@ def test_normalize_domain_returns_empty_for_invalid_idna():
     assert normalize_domain("https://\u202eopenai.com.example") == ""
 
 
-def test_analyze_image_ignores_invalid_idna_domain(monkeypatch):
+def test_analyze_image_folds_bidi_override_before_idna(monkeypatch):
+    # The right-to-left override is a format character: it is folded away
+    # before extraction instead of making the host invalid IDNA and hiding it.
     monkeypatch.setattr(
         "optimus.hashing.ocr_extract.extract_text",
         lambda _, **_kw: "Claim now at https://\u202eopenai.com.example",
     )
     analysis = analyze_image(b"ignored")
-    assert analysis["urls"] == ["https://\u202eopenai.com.example"]
-    assert analysis["lookalikes"] == []
+    assert analysis["urls"] == ["https://openai.com.example"]
+    assert [entry["impersonating"] for entry in analysis["lookalikes"]] == ["openai.com"]
 
 
 def test_lookalike_exact_match_is_safe():

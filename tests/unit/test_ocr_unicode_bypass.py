@@ -1,0 +1,135 @@
+"""Unicode tricks must not hide a lookalike domain from the OCR/QR risk scan.
+
+A QR payload is arbitrary text, and OCR output can carry the same characters.
+Invisible format characters (zero-width space/joiner, word joiner, soft
+hyphen, BOM), fullwidth or ideographic dots, fullwidth letters and
+mixed-script homoglyphs (Cyrillic ``\\u0441`` for Latin ``c``) each split or
+disguise a scam domain so the URL regex either cut it to a harmless tail
+(``perplexity\\u200b-claim.com`` -> ``claim.com``) or missed it entirely.
+
+``riskscan.scan`` is the production entry point; OCR and QR decoding are
+patched so no Tesseract binary is needed, and everything after runs for real.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from optimus.hashing import ocr_extract
+from optimus.hashing.ocr_extract import _repair_urls, extract_urls, is_lookalike
+from optimus.services.detection import riskscan
+
+
+def _scan_qr(monkeypatch: pytest.MonkeyPatch, payload: str) -> riskscan.OcrFindings | None:
+    monkeypatch.setattr(ocr_extract, "extract_text", lambda _b, **_kw: "")
+    monkeypatch.setattr(riskscan, "extract_qr_urls", lambda _b: [payload])
+    return riskscan.scan(b"img")
+
+
+def _analyze_ocr(monkeypatch: pytest.MonkeyPatch, text: str) -> dict[str, object]:
+    monkeypatch.setattr(ocr_extract, "extract_text", lambda _b, **_kw: text)
+    return ocr_extract.analyze_image(b"img")
+
+
+BYPASSES = {
+    "zero-width space in label": ("perplexity\u200b-claim.com", "perplexity.ai"),
+    "zero-width space before dot": ("perplexity-claim\u200b.com", "perplexity.ai"),
+    "zero-width joiner": ("per\u200dplexity-pro.com", "perplexity.ai"),
+    "zero-width non-joiner": ("open\u200cai-gift.xyz", "openai.com"),
+    "word joiner": ("openai\u2060-gift.xyz", "openai.com"),
+    "soft hyphen": ("perple\u00adxity-pro.com", "perplexity.ai"),
+    "byte order mark": ("anthropic\ufeff-airdrop.com", "anthropic.com"),
+    "stacked zero-width": ("perp\u200b\u200c\u200d\u2060lexity-claim.com", "perplexity.ai"),
+    "zero-width inside defang": ("perplexity-claim\u200b[.]\u200bcom", "perplexity.ai"),
+    "fullwidth dot": ("perplexity-pro\uff0ecom", "perplexity.ai"),
+    "ideographic dot": ("perplexity-pro\u3002com", "perplexity.ai"),
+    "halfwidth ideographic dot": ("perplexity-pro\uff61com", "perplexity.ai"),
+    "fullwidth letters": (
+        "\uff50\uff45\uff52\uff50\uff4c\uff45\uff58\uff49\uff54\uff59-pro.com",
+        "perplexity.ai",
+    ),
+    "cyrillic c homoglyph": ("\u0441laude.ai", "claude.ai"),
+    "cyrillic o homoglyph with scheme": ("https://\u043epenai.com/login", "openai.com"),
+    "greek omicron homoglyph": ("https://\u03bfpenai.com/login", "openai.com"),
+}
+
+
+@pytest.mark.parametrize(("payload", "target"), BYPASSES.values(), ids=BYPASSES.keys())
+def test_qr_payload_unicode_bypass_is_flagged(
+    monkeypatch: pytest.MonkeyPatch, payload: str, target: str
+) -> None:
+    findings = _scan_qr(monkeypatch, payload)
+    assert findings is not None
+    assert findings.risk_level == "high"
+    assert "lookalike_domain" in findings.signals
+    assert any(entry.endswith(f"\u2192 {target}") for entry in findings.lookalike_domains)
+
+
+@pytest.mark.parametrize(("payload", "target"), BYPASSES.values(), ids=BYPASSES.keys())
+def test_ocr_text_unicode_bypass_is_flagged(
+    monkeypatch: pytest.MonkeyPatch, payload: str, target: str
+) -> None:
+    result = _analyze_ocr(monkeypatch, f"Scan to claim your free credits: {payload}")
+    lookalikes = result["lookalikes"]
+    assert isinstance(lookalikes, list)
+    assert [entry["impersonating"] for entry in lookalikes] == [target]
+
+
+def test_zero_width_does_not_hide_scam_phrase(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _analyze_ocr(monkeypatch, "cl\u200baim your fr\u200bee credits at evil-site.xyz")
+    assert "scam_phrase" in result["signals"]  # type: ignore[operator]
+
+
+def test_repair_rejoins_zero_width_split_domain() -> None:
+    assert extract_urls(_repair_urls("go to perplexity\u200b-claim.com now")) == [
+        "perplexity-claim.com"
+    ]
+
+
+# --- no false positives on clean domains ------------------------------------
+
+
+CLEAN = [
+    "perplexity.ai",
+    "https://www.perplexity.ai/",
+    "openai.com",
+    "https://claude.ai/new",
+    "api.openai.com",
+    "discord.com",
+    "example.com",
+    "github.com",
+]
+
+
+@pytest.mark.parametrize("payload", CLEAN)
+def test_clean_official_domains_are_not_lookalikes(
+    monkeypatch: pytest.MonkeyPatch, payload: str
+) -> None:
+    result = _analyze_ocr(monkeypatch, f"Visit {payload} for details")
+    assert result["lookalikes"] == []
+
+
+@pytest.mark.parametrize("payload", CLEAN)
+def test_zero_width_around_clean_domain_is_not_a_lookalike(
+    monkeypatch: pytest.MonkeyPatch, payload: str
+) -> None:
+    padded = "\u200b".join(payload)
+    result = _analyze_ocr(monkeypatch, f"Visit {padded} for details")
+    assert result["lookalikes"] == []
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "xn--80ak6aa92e.com",  # Cyrillic "apple" spelling, not an AI brand
+        "xn--e1afmkfd.xn--p1ai",  # "пример.рф"
+        "xn--mller-kva.de",  # "müller.de"
+    ],
+)
+def test_unrelated_idn_domains_are_not_lookalikes(domain: str) -> None:
+    assert is_lookalike(domain) is None
+
+
+def test_ordinary_non_latin_prose_yields_no_urls() -> None:
+    assert extract_urls(_repair_urls("Привет. Как дела? Всё хорошо.")) == []
+    assert extract_urls(_repair_urls("こんにちは。元気ですか。")) == []

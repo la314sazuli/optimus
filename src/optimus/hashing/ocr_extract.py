@@ -10,33 +10,11 @@ from urllib.parse import urlparse
 import cv2
 import numpy as np
 
+# Lookalike detection lives in its own module; re-exported for callers here.
+from optimus.hashing.lookalike import OFFICIAL_AI_DOMAINS as OFFICIAL_AI_DOMAINS
+from optimus.hashing.lookalike import is_lookalike as is_lookalike
 from optimus.hashing.ocr_metrics import record_ocr_run
-
-# Official domains of major AI companies — used for lookalike detection.
-OFFICIAL_AI_DOMAINS: frozenset[str] = frozenset(
-    {
-        "perplexity.ai",
-        "perplexity.com",
-        "openai.com",
-        "chatgpt.com",
-        "anthropic.com",
-        "claude.ai",
-        "google.com",
-        "deepmind.google",
-        "gemini.google.com",
-        "midjourney.com",
-        "stability.ai",
-        "huggingface.co",
-        "mistral.ai",
-        "x.ai",
-        "grok.com",
-        "cohere.com",
-        "meta.ai",
-        "llama.com",
-        "replicate.com",
-        "together.ai",
-    }
-)
+from optimus.hashing.unicode_fold import fold_text
 
 # Phishing signal engine — weighted rules with risk scoring.
 # Each rule: (category, weight, regex). Higher weight = stronger signal.
@@ -131,7 +109,10 @@ _URL_ENDINGS = r"[a-z]{2}|" + "|".join(t for t in _URL_TLDS.split("|") if len(t)
 _URL_RE = re.compile(
     r"https?://[^\s<>'\"]+"
     r"|www\.[^\s<>'\"]+"
-    r"|\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:" + _URL_ENDINGS + r")\b(?:/[^\s<>'\"]*)?",
+    # Labels may be non-Latin, so a homoglyph host ("\u0441laude.ai" with a
+    # Cyrillic first letter) is kept whole for the lookalike check instead of
+    # being cut to its ASCII tail.
+    r"|\b(?:[^\W_](?:(?:[^\W_]|-)*[^\W_])?\.)+(?:" + _URL_ENDINGS + r")\b(?:/[^\s<>'\"]*)?",
     re.IGNORECASE,
 )
 
@@ -142,6 +123,9 @@ _URL_RE = re.compile(
 # "URL" and sent ordinary screenshots to the mod queue.
 _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"hxxps?://", re.I), "https://"),
+    # Ideographic full stops are IDNA label separators, but also CJK sentence
+    # punctuation: rejoined only in front of a real domain ending.
+    (re.compile(r"[\u3002\uff61](?=(?:" + _URL_TLDS + r")\b)", re.I), "."),
     (re.compile(r"\s*\[\.\]\s*"), "."),
     (re.compile(r"\s*\(\.\)\s*"), "."),
     (re.compile(r"\s*[\[(]dot[\])]\s*", re.I), "."),
@@ -337,11 +321,13 @@ def extract_text(image_bytes: bytes, *, timeout: float | None = None) -> str:
 def _repair_urls(text: str) -> str:
     """Repair common OCR artifacts in URLs that scammers use to evade detection.
 
-    Handles: hxxps://, [.], (.), [dot], " dot " and spaces around a dot when a
-    real domain ending follows ("openai . com"). Everything else is left
-    as-is: ordinary sentences must not be glued into URL-shaped strings.
+    Folds Unicode first (zero-width characters, fullwidth forms; see
+    unicode_fold). Handles: hxxps://, [.], (.), [dot], " dot ", and an
+    ideographic full stop or spaces around a dot when a real domain ending
+    follows ("openai . com"). Everything else is left as-is: ordinary
+    sentences must not be glued into URL-shaped strings.
     """
-    result = text
+    result = fold_text(text)
     for pattern, replacement in _DEFANG_REPLACEMENTS:
         result = pattern.sub(replacement, result)
     return result
@@ -373,6 +359,7 @@ def find_phishing_signals(
     """
     if not text:
         return [], 0, "none"
+    text = fold_text(text)  # "cl\u200baim" must still read as "claim"
 
     matched: list[str] = []
     seen: set[str] = set()
@@ -458,51 +445,6 @@ def normalize_domain(url: str) -> str:
         return domain.encode("idna").decode("ascii")
     except (UnicodeError, ValueError):
         return ""
-
-
-def is_lookalike(domain: str, official: frozenset[str] = OFFICIAL_AI_DOMAINS) -> str | None:
-    """Return the official domain this domain is impersonating, or None.
-
-    Detects: exact match (safe), lookalike characters, suspicious
-    prefixes/suffixes, and TLD swaps.
-    """
-    domain = domain.lower().strip()
-    if not domain:
-        return None
-
-    # An official domain or one of its subdomains is safe. Settled for every
-    # official domain before any lookalike rule runs, so that for example
-    # ``chatgpt.openai.com`` is not reported as impersonating ``chatgpt.com``.
-    if domain in official or any(domain.endswith("." + real) for real in official):
-        return None
-
-    # Sorted: a set's order changes from one process to the next, and so did
-    # the domain named as impersonated when more than one qualifies.
-    for real in sorted(official):
-        real_sld = real.split(".")[0]
-        domain_sld = domain.split(".")[0]
-        if len(real_sld) >= 5 and real_sld in domain_sld and domain != real:
-            return real
-        if domain_sld == real_sld and domain != real:
-            return real
-        if _levenshtein(domain, real) <= 2 and len(real) >= 6:
-            return real
-
-    return None
-
-
-def _levenshtein(a: str, b: str) -> int:
-    if len(a) < len(b):
-        a, b = b, a
-    if not b:
-        return len(a)
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a):
-        curr = [i + 1]
-        for j, cb in enumerate(b):
-            curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + (ca != cb)))
-        prev = curr
-    return prev[-1]
 
 
 def analyze_image(image_bytes: bytes, *, timeout: float | None = None) -> dict[str, Any]:
