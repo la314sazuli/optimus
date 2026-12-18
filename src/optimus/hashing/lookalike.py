@@ -90,30 +90,54 @@ def is_lookalike(
 # a registrant picks. A short list, not the Public Suffix List: a miss only
 # means one more label is judged, and that label is a generic word.
 _SECOND_LEVEL = frozenset({"ac", "co", "com", "edu", "gov", "ltd", "ne", "net", "or", "org"})
-_TOKEN_SPLIT_RE = re.compile(r"[-0-9]+")
+_TOKEN_SPLIT_RE = re.compile(r"[-_0-9]+")
 
 
 def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
-    """An official domain whose brand a label behind the first one carries.
+    """An official domain a host still passes for behind its first label.
 
     ``login.perplexity-claim.com`` hides the brand from the first-label rule
-    behind a throwaway subdomain. Every label but the public suffix is judged,
-    but only a brand that is a whole hyphen- or digit-delimited token of a
-    label holding more than the brand counts: ``ollama`` (``llama``),
-    ``googleapis`` and a bare ``midjourney.app`` are not lures. Sorted, as in
-    ``_first_label_match``, so the domain named is stable.
+    behind a throwaway subdomain. Behind that first label, a host is judged:
+
+    * by an official domain written out as labels with more after it
+      (``login.openai.com.verify-account.xyz``);
+    * by its registrable domain alone, for a near miss (``login.perplexiti.ai``);
+    * by a brand that is a whole hyphen-, underscore- or digit-delimited token
+      of a label, or the whole of a label other than the registrable one
+      (``login.perplexity.evil.com``). A registrable label that *is* the brand
+      belongs to someone else (``exchange.gemini.com``), and ``ollama``
+      (``llama``), ``googleapis`` and ``cdn.midjourney.app`` are not lures.
+
+    Sorted, as in ``_first_label_match``, so the domain named is stable.
     """
     labels = domain.split(".")
     keep = len(labels) - 1
     if keep >= 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
         keep -= 1
-    tokenised = [(label, _TOKEN_SPLIT_RE.split(label)) for label in labels[1:keep]]
+    if keep < 2:
+        return None
+    registrable = ".".join(labels[keep - 1 :])
+    tokenised = [
+        (i, label, _TOKEN_SPLIT_RE.split(label)) for i, label in enumerate(labels[1:keep], 1)
+    ]
     for real in sorted(official):
-        brand = real.split(".")[0]
+        parts = real.split(".")
+        if any(labels[i : i + len(parts)] == parts for i in range(1, len(labels) - len(parts))):
+            return real
+        # A length gap of three or more already rules a near miss out.
+        if (
+            len(real) >= 6
+            and abs(len(registrable) - len(real)) <= 2
+            and _levenshtein(registrable, real) <= 2
+        ):
+            return real
+        brand = parts[0]
         if len(brand) < 5:
             continue
-        for label, tokens in tokenised:
-            if label != brand and brand in tokens:
+        for i, label, tokens in tokenised:
+            if label == brand and i == keep - 1:
+                continue
+            if brand in tokens:
                 return real
     return None
 
