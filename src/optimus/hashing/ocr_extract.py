@@ -17,7 +17,7 @@ from optimus.hashing.ocr_metrics import record_ocr_run
 from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 
 # URL extraction lives in its own module; re-exported for callers here.
-from optimus.hashing.url_extract import _URL_TLDS
+from optimus.hashing.url_extract import _HOST_CHAR, _URL_TLDS
 from optimus.hashing.url_extract import extract_urls as extract_urls
 
 # Phishing signal engine — weighted rules with risk scoring.
@@ -100,6 +100,13 @@ _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Ideographic full stops are IDNA label separators, but also CJK sentence
     # punctuation: rejoined only in front of a real domain ending.
     (re.compile(r"[\u3002\uff61](?=(?:" + _URL_TLDS + r")\b)", re.I), "."),
+    # Typographic dashes (OCR output, verbatim QR text) become "-" only inside
+    # a word, so "perplexity\u2010claim.com" stays one host while prose like
+    # "pages 10\u201312 \u2013 see" is not glued together.
+    (
+        re.compile(f"[\u2010-\u2015\u2212\u30fc\ufe58](?<={_HOST_CHAR}.)(?={_HOST_CHAR})"),
+        "-",
+    ),
     (re.compile(r"\s*\[\.\]\s*"), "."),
     (re.compile(r"\s*\(\.\)\s*"), "."),
     (re.compile(r"\s*[\[(]dot[\])]\s*", re.I), "."),

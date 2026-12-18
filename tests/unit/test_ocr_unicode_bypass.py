@@ -194,3 +194,12 @@ def test_overlong_trailing_label_does_not_hide_host() -> None:
 
 def test_host_followed_by_hyphen_keeps_its_ending() -> None:
     assert extract_urls("see openai-claim.com- now") == ["openai-claim.com"]
+
+
+def test_leading_hyphens_do_not_hide_host() -> None:
+    assert extract_urls("--perplexity-claim.com") == ["perplexity-claim.com"]
+
+
+def test_typographic_dash_between_words_only() -> None:
+    assert extract_urls(_repair_urls("perplexity\u2013claim.com")) == ["perplexity-claim.com"]
+    assert _repair_urls("well \u2013 see") == "well \u2013 see"

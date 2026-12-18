@@ -6,6 +6,7 @@ Input is already Unicode-folded and defang-repaired (see ``ocr_extract``).
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # Domain endings a scheme-less address must end in to count as a URL. OCR'd
 # prose is full of "word.word" (a missed space after a full stop, "e.g",
@@ -36,19 +37,63 @@ _ENDING_RE = re.compile(f"(?:{_URL_ENDINGS})", re.IGNORECASE)
 # letter, in any script, is a host character: a single lookalike letter from
 # a script nobody listed (Cherokee, Coptic, Lisu ...) must not cut
 # "perplex?ty-claim.com" down to its "ty-claim.com" tail.
-_NO_SPACE_SCRIPTS = (
-    "\u0e00-\u0eff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u19e0-\u19ff"
-    "\u2e80-\u2fdf\u3005-\u3007\u3021-\u3029\u3038-\u303c\u3040-\u30ff"
-    "\u3100-\u31ff\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\ua9e0-\ua9ff"
-    "\uaa60-\uaa7f\uac00-\ud7ff\uf900-\ufaff\uff66-\uffdc"
-    "\U00020000-\U0003134f"
+_NO_SPACE_RANGES: tuple[tuple[int, int], ...] = (
+    (0x0E00, 0x0EFF),  # Thai, Lao
+    (0x1000, 0x109F),  # Myanmar
+    (0x1100, 0x11FF),  # Hangul Jamo
+    (0x1780, 0x17FF),  # Khmer
+    (0x19E0, 0x19FF),  # Khmer symbols
+    (0x2E80, 0x2FDF),  # CJK radicals
+    (0x3005, 0x3007),
+    (0x3021, 0x3029),
+    (0x3038, 0x303C),
+    (0x3040, 0x30FF),  # Hiragana, Katakana
+    (0x3100, 0x31FF),  # Bopomofo, Hangul compatibility Jamo, Katakana ext
+    (0x3400, 0x4DBF),  # CJK extension A
+    (0x4E00, 0x9FFF),  # CJK unified ideographs
+    (0xA960, 0xA97F),  # Hangul Jamo extended-A
+    (0xA9E0, 0xA9FF),  # Myanmar extended-B
+    (0xAA60, 0xAA7F),  # Myanmar extended-A
+    (0xAC00, 0xD7FF),  # Hangul syllables, Jamo extended-B
+    (0xF900, 0xFAFF),  # CJK compatibility ideographs
+    (0xFF66, 0xFFDC),  # halfwidth Katakana, Hangul
+    (0x20000, 0x3134F),  # CJK extensions B-G
 )
-# A letter or digit outside those scripts, or a combining mark left
-# uncomposed by NFKC.
-_HOST_CHAR = f"(?:(?![{_NO_SPACE_SCRIPTS}])[^\\W_]|[\u0300-\u036f])"
-# A DNS label is at most 63 characters; the bound keeps a long "a-a-a-..."
-# run from being rescanned at every start position.
-_LABEL = f"{_HOST_CHAR}(?:(?:{_HOST_CHAR}|-){{0,61}}{_HOST_CHAR})?"
+
+
+def _char_class(ranges: list[tuple[int, int]] | tuple[tuple[int, int], ...]) -> str:
+    return "".join(f"{chr(lo)}-{chr(hi)}" if hi > lo else chr(lo) for lo, hi in ranges)
+
+
+def _combining_mark_ranges() -> list[tuple[int, int]]:
+    """Every combining mark (Mn, Mc, Me) outside the no-space scripts.
+
+    Built once at import (~25 ms): ``re`` has no ``\\p{M}``, and a mark from
+    any block (U+20D0, U+1AB0, a Hebrew point ...) splits a host just as an
+    unlisted letter would. No marks exist above U+1FFFF except the variation
+    selectors, which unicode_fold already removed.
+    """
+    ranges: list[tuple[int, int]] = []
+    for code in range(0x0300, 0x20000):
+        if unicodedata.category(chr(code))[0] != "M":
+            continue
+        if any(lo <= code <= hi for lo, hi in _NO_SPACE_RANGES):
+            continue
+        if ranges and ranges[-1][1] == code - 1:
+            ranges[-1] = (ranges[-1][0], code)
+        else:
+            ranges.append((code, code))
+    return ranges
+
+
+_NO_SPACE_SCRIPTS = _char_class(_NO_SPACE_RANGES)
+_MARKS = _char_class(_combining_mark_ranges())
+# A letter or digit outside those scripts, or a combining mark.
+_HOST_CHAR = f"(?:(?![{_NO_SPACE_SCRIPTS}])[^\\W_]|[{_MARKS}])"
+# A DNS label is at most 63 characters. Taken possessively, like the run
+# below: a label never gives characters back, so a long "a-a-a-..." costs one
+# bounded attempt instead of a backtracking search.
+_LABEL = f"{_HOST_CHAR}(?:{_HOST_CHAR}|-){{0,62}}+"
 
 _URL_RE = re.compile(
     r"https?://[^\s<>'\"]+"
@@ -57,8 +102,9 @@ _URL_RE = re.compile(
     # to a real ending in _bare_host. Matching "labels + ending" directly made
     # every start position inside "a.a.a...." rescan the rest of the run
     # (quadratic), and capping the label count instead let a long host hide
-    # its first, brand-bearing label.
-    rf"|(?:(?<!\w)|(?<=[{_NO_SPACE_SCRIPTS}]))(?P<host>{_LABEL}(?:\.{_LABEL})++)"
+    # its first, brand-bearing label. It starts only at a word start (leading
+    # hyphens are skipped), so no position inside a run is tried again.
+    rf"|(?:(?<![\w{_MARKS}-])|(?<=[{_NO_SPACE_SCRIPTS}]))-*+(?P<host>{_LABEL}(?:\.{_LABEL})++)"
     r"(?P<path>/[^\s<>'\"]*)?",
     re.IGNORECASE,
 )
@@ -77,6 +123,9 @@ def _bare_host(match: re.Match[str], text: str) -> str | None:
     if end < len(text) and (_HOST_CHAR_RE.match(text, end) or text[end] == "_"):
         labels.pop()
     trimmed = len(labels) < match["host"].count(".") + 1
+    if labels and labels[-1].endswith("-"):  # "openai.com- now"
+        labels[-1] = labels[-1].rstrip("-")
+        trimmed = True
     while len(labels) > 1 and not _ENDING_RE.fullmatch(labels[-1]):
         labels.pop()
         trimmed = True
