@@ -13,6 +13,7 @@ import numpy as np
 # Lookalike detection lives in its own module; re-exported for callers here.
 from optimus.hashing.lookalike import OFFICIAL_AI_DOMAINS as OFFICIAL_AI_DOMAINS
 from optimus.hashing.lookalike import is_lookalike as is_lookalike
+from optimus.hashing.markdown_marks import strip_markdown_marks
 from optimus.hashing.ocr_metrics import record_ocr_run
 from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 
@@ -69,12 +70,6 @@ _SIGNAL_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
 
 # Multi-word scam phrases — strong co-occurrence patterns.
 # Each: (category, weight, regex). Matched in addition to keyword rules.
-# Discord / Markdown emphasis, spoiler and code marks, read as spaces so
-# "***Claim*** your ~~free~~ Pro" still holds "claim your free". "_" counts
-# only where it opens or closes a word ("__Claim__"): it is a word character,
-# so \b failed on it, and inside an identifier ("api_key") it joins words.
-_MARKDOWN_MARKS = re.compile(r"[*~|`]+|(?<![^\W_])_+|_+(?![^\W_])")
-
 _PHRASE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
     ("scam_phrase", 3, re.compile(r"claim\s+your\s+free", re.I)),
     ("scam_phrase", 3, re.compile(r"you\s+have\s+been\s+selected", re.I)),
@@ -357,7 +352,7 @@ def find_phishing_signals(
         return [], 0, "none"
     # Match on the Latin skeleton: "cl\u200baim", "\u0441laim" (Cyrillic) and
     # "cl\u00e1im" must all still read as "claim".
-    text = _MARKDOWN_MARKS.sub(" ", latin_skeleton(text))
+    text = strip_markdown_marks(latin_skeleton(text))
 
     matched: list[str] = []
     seen: set[str] = set()
