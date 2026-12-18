@@ -16,6 +16,10 @@ from optimus.hashing.lookalike import is_lookalike as is_lookalike
 from optimus.hashing.ocr_metrics import record_ocr_run
 from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 
+# URL extraction lives in its own module; re-exported for callers here.
+from optimus.hashing.url_extract import _URL_TLDS
+from optimus.hashing.url_extract import extract_urls as extract_urls
+
 # Phishing signal engine — weighted rules with risk scoring.
 # Each rule: (category, weight, regex). Higher weight = stronger signal.
 # Weight reflects how indicative the signal is of a scam.
@@ -84,52 +88,6 @@ _RISK_THRESHOLDS: tuple[tuple[int, str], ...] = (
     (4, "high"),
     (2, "medium"),
     (1, "low"),
-)
-
-# Domain endings a scheme-less address must end in to count as a URL. OCR'd
-# prose is full of "word.word" (a missed space after a full stop, "e.g",
-# file names); requiring a real ending keeps those from scoring as links.
-# Covers the common generic endings, the country codes scam links lean on, and
-# the cheap endings phishing kits favour. Addresses with http(s):// or www.
-# match whatever their ending.
-_URL_TLDS = (
-    "com|net|org|edu|gov|info|biz|io|ai|co|me|gg|app|dev|xyz|top|site|online|"
-    "shop|store|live|link|click|lol|fun|vip|pro|club|tech|space|website|icu|"
-    "buzz|rest|cfd|sbs|monster|cyou|bond|life|world|today|news|support|help|"
-    "gift|gifts|money|finance|digital|network|cloud|tk|ml|ga|cf|gq|cc|ws|to|"
-    "ly|sh|so|tv|us|uk|ru|cn|in|de|fr|br|ua|pl|nl|eu|ca|au|jp|kr|ir|tr|vn|id"
-)
-
-# What a scheme-less address may end in: any two letters (every country code,
-# which covers shorteners like goo.gl, is.gd, rb.gy and phishing on .lt, .es
-# ...), or one of the longer endings above, plus forms.gle. Kept separate from
-# _URL_TLDS so the defang rejoins below stay on the curated list.
-_URL_ENDINGS = r"[a-z]{2}|" + "|".join(t for t in _URL_TLDS.split("|") if len(t) > 2) + "|gle"
-
-# Characters a host label may hold: ASCII, plus the scripts whose letters
-# read as Latin (Latin with diacritics, IPA and small capitals, Greek,
-# Cyrillic, Armenian), so a homoglyph host ("\u0441laude.ai" with a Cyrillic
-# first letter) is kept whole for the lookalike check instead of being cut to
-# its ASCII tail. Han, Kana, Hangul, Thai ... are deliberately left out: that
-# prose has no spaces, and "\u6211\u559c\u6b22google.com" must not become one
-# host. They count as a boundary instead, so the ASCII host after them is
-# still found.
-_HOST_CHARS = (
-    "a-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02af\u0300-\u036f\u0370-\u03ff"
-    "\u0400-\u052f\u0531-\u0587\u1d00-\u1dbf\u1e00-\u1eff"
-)
-# A DNS label is at most 63 characters, and a host is held to 10 labels before
-# its ending (a longer one still matches from a later label). Both bounds keep
-# the scan linear: unbounded, a long run of "a-a-a-..." or "a.a.a...." with no
-# ending made every start position rescan the rest of the text (quadratic).
-_LABEL = f"[{_HOST_CHARS}](?:[{_HOST_CHARS}-]{{0,61}}[{_HOST_CHARS}])?"
-
-_URL_RE = re.compile(
-    r"https?://[^\s<>'\"]+"
-    r"|www\.[^\s<>'\"]+"
-    rf"|(?<![{_HOST_CHARS}_])(?:{_LABEL}\.){{1,10}}(?:{_URL_ENDINGS})(?![{_HOST_CHARS}_])"
-    r"(?:/[^\s<>'\"]*)?",
-    re.IGNORECASE,
 )
 
 # OCR defang patterns — scammers break URLs to evade detection. Only explicit
@@ -435,18 +393,6 @@ def _is_trusted_url(url: str) -> bool:
 def _has_untrusted_url(urls: list[str] | None) -> bool:
     """Whether any URL points somewhere other than a trusted official page."""
     return any(not _is_trusted_url(url) for url in urls or ())
-
-
-def extract_urls(text: str) -> list[str]:
-    """Extract URLs from text. Returns deduplicated, ordered list."""
-    seen: set[str] = set()
-    urls: list[str] = []
-    for match in _URL_RE.finditer(text):
-        url = match.group().rstrip(".,;:!?)")
-        if url not in seen:
-            seen.add(url)
-            urls.append(url)
-    return urls
 
 
 def normalize_domain(url: str) -> str:

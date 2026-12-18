@@ -97,6 +97,15 @@ _CONFUSABLES = str.maketrans(
         "\u1d20": "v",  # latin letter small capital v
         "\u1d21": "w",  # latin letter small capital w
         "\u1d22": "z",  # latin letter small capital z
+        # Other scripts with Latin-looking letters
+        "\u13a5": "i",  # cherokee letter v
+        "\uab75": "i",  # cherokee small letter v
+        "\ua647": "i",  # cyrillic small letter iota
+        "\u2c9f": "o",  # coptic small letter o
+        "\u2ca3": "p",  # coptic small letter ro
+        "\u2cad": "x",  # coptic small letter khi
+        "\ua4f3": "o",  # lisu letter o
+        "\ua731": "s",  # latin letter small capital s
     }
 )
 

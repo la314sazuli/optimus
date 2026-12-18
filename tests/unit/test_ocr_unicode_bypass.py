@@ -158,9 +158,9 @@ def test_dotted_run_without_ending_extracts_in_linear_time(text: str) -> None:
     assert time.perf_counter() - start < 0.5
 
 
-def test_host_with_many_labels_still_matches_its_tail() -> None:
+def test_host_with_many_labels_is_extracted_whole() -> None:
     host = ".".join(["x"] * 14) + ".perplexity-claim.com"
-    assert extract_urls(host)[0].endswith("perplexity-claim.com")
+    assert extract_urls(host) == [host]
 
 
 def test_bare_host_followed_by_unknown_label_still_matches() -> None:
@@ -184,3 +184,13 @@ def test_non_latin_prose_gains_no_signals_from_skeleton(text: str) -> None:
 def test_returned_text_is_not_rewritten_by_the_skeleton(monkeypatch: pytest.MonkeyPatch) -> None:
     text = "\u0441laim at \u0441laude.ai"
     assert _analyze_ocr(monkeypatch, text)["text"] == text
+
+
+def test_overlong_trailing_label_does_not_hide_host() -> None:
+    # The host run stops inside a label over 63 characters; the partial label
+    # is dropped and the real host before it is still returned.
+    assert extract_urls("perplexity-claim.com." + "a" * 70) == ["perplexity-claim.com"]
+
+
+def test_host_followed_by_hyphen_keeps_its_ending() -> None:
+    assert extract_urls("see openai-claim.com- now") == ["openai-claim.com"]
