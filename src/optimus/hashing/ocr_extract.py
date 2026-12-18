@@ -95,18 +95,22 @@ _RISK_THRESHOLDS: tuple[tuple[int, str], ...] = (
 # ending follows ("openai . com"); text is never otherwise collapsed --
 # deleting every space turned "Thanks for the help. Our team is on it" into a
 # "URL" and sent ordinary screenshots to the mod queue.
+# The end of a domain ending: no letter or digit follows. Not \b, which an
+# underscore defeats: "__perplexity-claim\u3002com__" (Discord underline) kept
+# its ideographic stop and hid the lure.
+_TLD_END = r"(?![^\W_])"
 _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"hxxps?://", re.I), "https://"),
     # Ideographic full stops are IDNA label separators, but also CJK sentence
     # punctuation: rejoined only in front of a real domain ending.
-    (re.compile(r"[\u3002\uff61](?=(?:" + URL_TLDS + r")\b)", re.I), "."),
+    (re.compile(r"[\u3002\uff61](?=(?:" + URL_TLDS + r")" + _TLD_END + ")", re.I), "."),
     (re.compile(r"\s*\[\.\]\s*"), "."),
     (re.compile(r"\s*\(\.\)\s*"), "."),
     (re.compile(r"\s*[\[(]dot[\])]\s*", re.I), "."),
-    (re.compile(r"\s+dot\s+(?=(?:" + URL_TLDS + r")\b)", re.I), "."),
+    (re.compile(r"\s+dot\s+(?=(?:" + URL_TLDS + r")" + _TLD_END + ")", re.I), "."),
     # Space *before* the dot is an OCR split ("openai . com"); a dot followed
     # only by a space is a sentence end ("Thanks. Support is ...") and is kept.
-    (re.compile(r"\s+\.\s*(?=(?:" + URL_TLDS + r")\b)", re.I), "."),
+    (re.compile(r"\s+\.\s*(?=(?:" + URL_TLDS + r")" + _TLD_END + ")", re.I), "."),
     # "openai.com / login" -> "openai.com/login", only right after an ending.
     (re.compile(r"\b(" + URL_TLDS + r")\s+/\s*", re.I), r"\1/"),
 )

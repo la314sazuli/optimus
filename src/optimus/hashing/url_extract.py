@@ -109,8 +109,10 @@ _URL_RE = re.compile(
 )
 _HOST_CHAR_RE = re.compile(HOST_CHAR)
 # "_" that continues a word ("openai.com_backup"), as opposed to closing
-# Discord / Markdown underline or italics ("__perplexity-claim.com__").
-_WORD_UNDERSCORE_RE = re.compile(f"_+(?:{HOST_CHAR})")
+# Discord / Markdown underline or italics ("__perplexity-claim.com__"). A
+# combining mark right after "_" sits on the underscore, not on a word
+# ("perplexity-claim.com_\u0301"), so it does not continue one.
+_WORD_UNDERSCORE_RE = re.compile(f"_+(?![{_MARKS}])(?:{HOST_CHAR})")
 # A bare host's path, attached in _bare_host only when the host is kept
 # whole: in the pattern it let a rejected run ("Visit.Now") swallow the real
 # host after it ("/perplexity-claim.com").
