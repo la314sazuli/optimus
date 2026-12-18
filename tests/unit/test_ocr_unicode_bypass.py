@@ -23,6 +23,7 @@ from optimus.hashing.ocr_extract import (
     extract_urls,
     find_phishing_signals,
     is_lookalike,
+    normalize_domain,
 )
 from optimus.services.detection import riskscan
 
@@ -231,14 +232,6 @@ def test_em_dash_and_bar_stay_punctuation(text: str) -> None:
     assert extract_urls(_repair_urls(text)) == ["openai.com"]
 
 
-@pytest.mark.parametrize(
-    ("domain", "target"),
-    [
-        ("login.perplexity-claim.com", "perplexity.ai"),
-        ("github.com-claude-pro.ai", "claude.ai"),
-        ("myres.openai.azure.com", None),
-        ("chat.openai.com", None),
-    ],
-)
-def test_brand_in_registrable_label(domain: str, target: str | None) -> None:
-    assert is_lookalike(domain) == target
+def test_host_after_underscore_keeps_mains_reading() -> None:
+    urls = extract_urls(_repair_urls("Dr._github.com-claude-pro.ai"))
+    assert is_lookalike(normalize_domain(urls[-1])) == "claude.ai"

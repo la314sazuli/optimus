@@ -132,7 +132,8 @@ def _bare_host(match: re.Match[str], text: str) -> tuple[str | None, int]:
     so "openai.com.example" yields "openai.com"; a label that only starts
     with an ending is cut there ("openai.com-based" yields "openai.com"). A
     run that stopped inside a word (a label over 63 characters) loses that
-    partial label, or the part of it after the first hyphen.
+    partial label, or the part of it after the first hyphen; a run with a
+    label ending in "-" ends at that label.
     """
     labels = match["host"].split(".")
     end = match.end("host")
@@ -143,6 +144,14 @@ def _bare_host(match: re.Match[str], text: str) -> tuple[str | None, int]:
             labels[-1] = cut
         else:
             labels.pop()
+        trimmed = True
+    # No DNS label ends in "-" (RFC 1123): the host ends there. Read as one
+    # host, "perplexity-claim.com-.here-api.openai.com" passed as a subdomain
+    # of openai.com and hid the lure in front.
+    broken = next((i for i, label in enumerate(labels[:-1]) if label.endswith("-")), None)
+    if broken is not None:
+        labels = labels[: broken + 1]
+        labels[-1] = labels[-1].rstrip("-")
         trimmed = True
     while len(labels) > 1 and not _ENDING_RE.fullmatch(labels[-1]):
         cut = _cut_at_hyphen(labels[-1])
@@ -166,6 +175,19 @@ def _bare_host(match: re.Match[str], text: str) -> tuple[str | None, int]:
     return host + tail, end + len(tail)
 
 
+def _after_underscore(match: re.Match[str], text: str, found: str) -> list[str]:
+    """``found``, plus the host from its second label after a "_".
+
+    "_" is a word character, so main never started a host right after one
+    and read "Dr._github.com-claude-pro.ai" from its next label on
+    ("com-claude-pro.ai"). That reading is kept beside the whole run.
+    """
+    start = match.start()
+    if start == 0 or text[start - 1] != "_" or found.split("/", 1)[0].count(".") < 2:
+        return [found]
+    return [found, found.split(".", 1)[1]]
+
+
 def extract_urls(text: str) -> list[str]:
     """Extract URLs from text. Returns deduplicated, ordered list."""
     seen: set[str] = set()
@@ -178,12 +200,13 @@ def extract_urls(text: str) -> list[str]:
             found, consumed = _bare_host(match, text)
             if found is None:
                 consumed = 0
+                continue
+            candidates = _after_underscore(match, text, found)
         else:
-            found = match.group()
-        if not found:
-            continue
-        url = found.rstrip(".,;:!?)")
-        if url not in seen:
-            seen.add(url)
-            urls.append(url)
+            candidates = [match.group()]
+        for candidate in candidates:
+            url = candidate.rstrip(".,;:!?)")
+            if url and url not in seen:
+                seen.add(url)
+                urls.append(url)
     return urls
