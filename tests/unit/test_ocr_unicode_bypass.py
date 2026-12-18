@@ -7,39 +7,25 @@ mixed-script homoglyphs (Cyrillic ``\\u0441`` for Latin ``c``) each split or
 disguise a scam domain so the URL regex either cut it to a harmless tail
 (``perplexity\\u200b-claim.com`` -> ``claim.com``) or missed it entirely.
 
-``riskscan.scan`` is the production entry point; OCR and QR decoding are
-patched so no Tesseract binary is needed, and everything after runs for real.
+These cases run the production entry points end to end: ``riskscan.scan``
+for QR payloads and ``analyze_image`` for OCR text, with only the decoders
+patched (see ``tests.unit.ocr_unicode_helpers``). The per-module behaviour
+behind them is pinned in ``test_unicode_fold``, ``test_url_extract`` and
+``test_lookalike``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import pytest
 
-from optimus.hashing import ocr_extract
-from optimus.hashing.ocr_extract import (
-    _repair_urls,
-    extract_urls,
-    find_phishing_signals,
-    is_lookalike,
-    normalize_domain,
+from tests.unit.ocr_unicode_helpers import (
+    ELEVEN_LABELS,
+    HOMOGLYPHS,
+    MARKS,
+    SCRIPT_SPLITS,
+    analyze_ocr,
+    scan_qr,
 )
-from optimus.services.detection import riskscan
-
-LinearTime = Callable[[Callable[[int], object], int], None]
-
-
-def _scan_qr(monkeypatch: pytest.MonkeyPatch, payload: str) -> riskscan.OcrFindings | None:
-    monkeypatch.setattr(ocr_extract, "extract_text", lambda _b, **_kw: "")
-    monkeypatch.setattr(riskscan, "extract_qr_urls", lambda _b: [payload])
-    return riskscan.scan(b"img")
-
-
-def _analyze_ocr(monkeypatch: pytest.MonkeyPatch, text: str) -> dict[str, object]:
-    monkeypatch.setattr(ocr_extract, "extract_text", lambda _b, **_kw: text)
-    return ocr_extract.analyze_image(b"img")
-
 
 BYPASSES = {
     "zero-width space in label": ("perplexity\u200b-claim.com", "perplexity.ai"),
@@ -68,7 +54,7 @@ BYPASSES = {
 def test_qr_payload_unicode_bypass_is_flagged(
     monkeypatch: pytest.MonkeyPatch, payload: str, target: str
 ) -> None:
-    findings = _scan_qr(monkeypatch, payload)
+    findings = scan_qr(monkeypatch, payload)
     assert findings is not None
     assert findings.risk_level == "high"
     assert "lookalike_domain" in findings.signals
@@ -79,25 +65,62 @@ def test_qr_payload_unicode_bypass_is_flagged(
 def test_ocr_text_unicode_bypass_is_flagged(
     monkeypatch: pytest.MonkeyPatch, payload: str, target: str
 ) -> None:
-    result = _analyze_ocr(monkeypatch, f"Scan to claim your free credits: {payload}")
+    result = analyze_ocr(monkeypatch, f"Scan to claim your free credits: {payload}")
     lookalikes = result["lookalikes"]
     assert isinstance(lookalikes, list)
     assert [entry["impersonating"] for entry in lookalikes] == [target]
 
 
 def test_zero_width_does_not_hide_scam_phrase(monkeypatch: pytest.MonkeyPatch) -> None:
-    result = _analyze_ocr(monkeypatch, "cl\u200baim your fr\u200bee credits at evil-site.xyz")
+    result = analyze_ocr(monkeypatch, "cl\u200baim your fr\u200bee credits at evil-site.xyz")
     assert "scam_phrase" in result["signals"]  # type: ignore[operator]
 
 
-def test_repair_rejoins_zero_width_split_domain() -> None:
-    assert extract_urls(_repair_urls("go to perplexity\u200b-claim.com now")) == [
-        "perplexity-claim.com"
-    ]
+def test_returned_text_is_not_rewritten_by_the_skeleton(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The skeleton is used for matching only; callers get the OCR text as read.
+    text = "\u0441laim at \u0441laude.ai"
+    assert analyze_ocr(monkeypatch, text)["text"] == text
 
 
-# --- no false positives on clean domains ------------------------------------
+# --- QR payloads: the same lures as a bare host or a full URL ---------------
 
+
+@pytest.mark.parametrize(("host", "target"), list(HOMOGLYPHS.values()), ids=list(HOMOGLYPHS))
+def test_homoglyph_variants_are_flagged_from_qr(
+    monkeypatch: pytest.MonkeyPatch, host: str, target: str
+) -> None:
+    findings = scan_qr(monkeypatch, f"https://{host}/login")
+    assert findings is not None
+    assert any(entry.endswith(f"\u2192 {target}") for entry in findings.lookalike_domains)
+
+
+@pytest.mark.parametrize(("host", "target"), list(SCRIPT_SPLITS.values()), ids=list(SCRIPT_SPLITS))
+def test_lookalike_letters_outside_allow_list_from_qr(
+    monkeypatch: pytest.MonkeyPatch, host: str, target: str
+) -> None:
+    findings = scan_qr(monkeypatch, f"https://{host}/login")
+    assert findings is not None
+    assert any(entry.endswith(f"\u2192 {target}") for entry in findings.lookalike_domains)
+
+
+@pytest.mark.parametrize("mark", list(MARKS.values()), ids=list(MARKS))
+def test_combining_mark_does_not_split_bare_qr_payload(
+    monkeypatch: pytest.MonkeyPatch, mark: str
+) -> None:
+    findings = scan_qr(monkeypatch, f"perplexi{mark}ty-claim.com")
+    assert findings is not None
+    assert any(entry.endswith("\u2192 perplexity.ai") for entry in findings.lookalike_domains)
+
+
+def test_brand_in_first_of_many_labels_is_flagged_from_qr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    findings = scan_qr(monkeypatch, ELEVEN_LABELS)
+    assert findings is not None
+    assert any(entry.endswith("\u2192 perplexity.ai") for entry in findings.lookalike_domains)
+
+
+# --- No false positives on clean domains ------------------------------------
 
 CLEAN = [
     "perplexity.ai",
@@ -115,7 +138,7 @@ CLEAN = [
 def test_clean_official_domains_are_not_lookalikes(
     monkeypatch: pytest.MonkeyPatch, payload: str
 ) -> None:
-    result = _analyze_ocr(monkeypatch, f"Visit {payload} for details")
+    result = analyze_ocr(monkeypatch, f"Visit {payload} for details")
     assert result["lookalikes"] == []
 
 
@@ -124,129 +147,32 @@ def test_zero_width_around_clean_domain_is_not_a_lookalike(
     monkeypatch: pytest.MonkeyPatch, payload: str
 ) -> None:
     padded = "\u200b".join(payload)
-    result = _analyze_ocr(monkeypatch, f"Visit {padded} for details")
+    result = analyze_ocr(monkeypatch, f"Visit {padded} for details")
     assert result["lookalikes"] == []
 
 
-@pytest.mark.parametrize(
-    "domain",
-    [
-        "xn--80ak6aa92e.com",  # Cyrillic "apple" spelling, not an AI brand
-        "xn--e1afmkfd.xn--p1ai",  # "пример.рф"
-        "xn--mller-kva.de",  # "müller.de"
-    ],
-)
-def test_unrelated_idn_domains_are_not_lookalikes(domain: str) -> None:
-    assert is_lookalike(domain) is None
+CLEAN_IN_CJK = {
+    # CJK prose has no spaces, so the words before a host touch it; they must
+    # not be read as part of the host and turn it into a lookalike.
+    "chinese before google.com": "\u6211\u559c\u6b22google.com",
+    "chinese before openai.com (ideographic dot)": "\u8bf7\u8bbf\u95eeopenai\u3002com",
+    "chinese before claude.ai": "\u8bf7\u4f7f\u7528claude.ai",
+    "korean before perplexity.ai": "\uacf5\uc2dd\uc0ac\uc774\ud2b8perplexity.ai",
+}
 
 
-def test_ordinary_non_latin_prose_yields_no_urls() -> None:
-    assert extract_urls(_repair_urls("Привет. Как дела? Всё хорошо.")) == []
-    assert extract_urls(_repair_urls("こんにちは。元気ですか。")) == []
-
-
-# --- v2: review follow-ups ---------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("unit", "tail"),
-    [("a.", ""), ("\u0430.", ""), ("a.", "1"), ("a-", "")],
-    ids=["ascii dots", "cyrillic dots", "dots then digit", "ascii hyphens"],
-)
-def test_dotted_run_without_ending_extracts_in_linear_time(
-    unit: str, tail: str, assert_linear_time: LinearTime
+@pytest.mark.parametrize("text", list(CLEAN_IN_CJK.values()), ids=list(CLEAN_IN_CJK))
+def test_official_domain_in_cjk_prose_is_not_a_lookalike(
+    monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
-    # Quadratic on origin/main too (~14s for "a." * 8000): every start position
-    # rescanned the rest of the run looking for an ending.
-    assert_linear_time(lambda n: extract_urls(_repair_urls(unit * n + tail)), 8000)
+    result = analyze_ocr(monkeypatch, text)
+    assert result["lookalikes"] == []
 
 
-def test_host_with_many_labels_is_extracted_whole() -> None:
-    host = ".".join(["x"] * 14) + ".perplexity-claim.com"
-    assert extract_urls(host) == [host]
-
-
-def test_bare_host_followed_by_unknown_label_still_matches() -> None:
-    assert extract_urls("see openai.com.example now") == ["openai.com"]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "\u041f\u0440\u0438\u0432\u0435\u0442! \u0421\u0435\u0433\u043e\u0434\u043d\u044f "
-        "\u043c\u044b \u043e\u0431\u0441\u0443\u0436\u0434\u0430\u0435\u043c "
-        "\u043d\u043e\u0432\u043e\u0441\u0442\u0438.",  # ordinary Russian prose
-        "\u039f\u03c5\u03b4\u03ad\u03bd \u03c3\u03c7\u03cc\u03bb\u03b9\u03bf",  # Greek prose
-        "caf\u00e9 cr\u00e8me br\u00fbl\u00e9e",
-    ],
-)
-def test_non_latin_prose_gains_no_signals_from_skeleton(text: str) -> None:
-    assert find_phishing_signals(text)[0] == []
-
-
-def test_returned_text_is_not_rewritten_by_the_skeleton(monkeypatch: pytest.MonkeyPatch) -> None:
-    text = "\u0441laim at \u0441laude.ai"
-    assert _analyze_ocr(monkeypatch, text)["text"] == text
-
-
-def test_overlong_trailing_label_does_not_hide_host() -> None:
-    # The host run stops inside a label over 63 characters; the partial label
-    # is dropped and the real host before it is still returned.
-    assert extract_urls("perplexity-claim.com." + "a" * 70) == ["perplexity-claim.com"]
-
-
-def test_host_followed_by_hyphen_keeps_its_ending() -> None:
-    assert extract_urls("see openai-claim.com- now") == ["openai-claim.com"]
-
-
-def test_leading_hyphens_do_not_hide_host() -> None:
-    assert extract_urls("--perplexity-claim.com") == ["perplexity-claim.com"]
-
-
-def test_typographic_dash_between_words_only() -> None:
-    # Read both as a hyphen (the lure) and as a break (what main saw).
-    assert extract_urls(_repair_urls("perplexity\u2013claim.com"))[0] == "perplexity-claim.com"
-    assert _repair_urls("well \u2013 see") == "well \u2013 see"
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("perplexity-claim.com-hosted", "perplexity-claim.com"),
-        ("openai.com-based tools", "openai.com"),
-        ("sub.perplexity.ai-well-known", "sub.perplexity.ai"),
-        ("Visit.Now/perplexity-claim.com", "perplexity-claim.com"),
-        ("Our_it-perplexity-claim.com", "it-perplexity-claim.com"),
-        ("(see huggingface.co/spaces/x)perplexity-claim.com", "perplexity-claim.com"),
-    ],
-)
-def test_host_boundaries_found_by_differential_check(text: str, expected: str) -> None:
-    assert expected in extract_urls(_repair_urls(text))
-
-
-def test_hyphen_lookalike_join_keeps_the_split_reading() -> None:
-    urls = extract_urls(_repair_urls("grok-free.app\u2010perplexity-claim.com/login"))
-    assert "perplexity-claim.com/login" in urls
-
-
-@pytest.mark.parametrize("text", ["Visit\u2014openai.com today", "openai.com\u2015today"])
-def test_em_dash_and_bar_stay_punctuation(text: str) -> None:
-    assert extract_urls(_repair_urls(text)) == ["openai.com"]
-
-
-def test_host_after_underscore_keeps_mains_reading() -> None:
-    urls = extract_urls(_repair_urls("Dr._github.com-claude-pro.ai"))
-    assert is_lookalike(normalize_domain(urls[-1])) == "claude.ai"
-
-
-@pytest.mark.parametrize(
-    "text", ["x_known-api.cohere.ai", "_it-myres.openai.azure.com", "x-.storage.googleapis.com"]
-)
-def test_second_readings_add_no_clean_flags(text: str) -> None:
-    urls = extract_urls(_repair_urls(text))
-    assert [is_lookalike(normalize_domain(url)) for url in urls] == [None] * len(urls)
-
-
-def test_hosts_after_hyphen_ended_labels() -> None:
-    urls = extract_urls(_repair_urls("x-.y-.perplexity-pro.com and a.b-.claude-pro.ai"))
-    assert urls == ["perplexity-pro.com", "claude-pro.ai"]
+def test_em_dash_before_official_host_is_not_a_lookalike(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An em dash is punctuation: "Visit\u2014openai.com" must not become the
+    # host "Visit-openai.com", an openai.com lookalike.
+    result = analyze_ocr(monkeypatch, "Visit\u2014openai.com for help")
+    assert result["lookalikes"] == []
