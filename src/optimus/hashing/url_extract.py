@@ -108,6 +108,9 @@ _URL_RE = re.compile(
     re.IGNORECASE,
 )
 _HOST_CHAR_RE = re.compile(HOST_CHAR)
+# "_" that continues a word ("openai.com_backup"), as opposed to closing
+# Discord / Markdown underline or italics ("__perplexity-claim.com__").
+_WORD_UNDERSCORE_RE = re.compile(f"_+(?:{HOST_CHAR})")
 # A bare host's path, attached in _bare_host only when the host is kept
 # whole: in the pattern it let a rejected run ("Visit.Now") swallow the real
 # host after it ("/perplexity-claim.com").
@@ -170,7 +173,9 @@ def _bare_host(match: re.Match[str], text: str) -> tuple[list[tuple[str, bool]],
     """
     labels = match["host"].split(".")
     end = match.end("host")
-    partial = end < len(text) and bool(_HOST_CHAR_RE.match(text, end) or text[end] == "_")
+    partial = end < len(text) and bool(
+        _HOST_CHAR_RE.match(text, end) or _WORD_UNDERSCORE_RE.match(text, end)
+    )
     if partial:
         cut = labels[-1].split("-", 1)[0]
         if cut != labels[-1]:
@@ -186,13 +191,22 @@ def _bare_host(match: re.Match[str], text: str) -> tuple[list[tuple[str, bool]],
     path = _PATH_RE.match(text, end) if whole else None
     if not path:
         return hosts, end
-    # An unbalanced ")" closes the prose around the link, as in Markdown and
-    # autolinkers: "(see huggingface.co/x)perplexity-claim.com" holds two.
-    tail = path.group()
+    opened = match.start() > 0 and text[match.start() - 1] == "_"
+    tail = _trim_path(path.group(), opened)
+    return [(hosts[0][0] + tail, True)], end + len(tail)
+
+
+def _trim_path(tail: str, opened: bool) -> str:
+    """A bare host's path without the prose markup that closes around it.
+
+    An unbalanced ")" closes the prose around the link, as in Markdown and
+    autolinkers: "(see huggingface.co/x)perplexity-claim.com" holds two. A
+    host opened with "_" closes with it: "__perplexity-claim.com/free__".
+    """
     close = tail.find(")")
     if close != -1 and "(" not in tail[:close]:
         tail = tail[:close]
-    return [(hosts[0][0] + tail, True)], end + len(tail)
+    return tail.rstrip("_") if opened else tail
 
 
 def _with_mains_reading(host: str) -> list[str]:
