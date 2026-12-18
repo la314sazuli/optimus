@@ -412,14 +412,18 @@ def _has_untrusted_url(urls: list[str] | None) -> bool:
 
 
 def normalize_domain(url: str) -> str:
-    """Extract the bare domain from a URL: lowercase, strip www., punycode."""
+    """Extract the bare domain from a URL: lowercase, strip www., punycode.
+
+    The trailing root dot of a fully qualified host ("openai.com.") is
+    dropped: browsers and DNS open it as the same host.
+    """
     if not url.startswith(("http://", "https://")):
         url = "http://" + url
     try:
         domain = urlparse(url).hostname
         if domain is None:
             return ""
-        domain = domain.lower()
+        domain = domain.lower().rstrip(".")
         if domain.startswith("www."):
             domain = domain[4:]
         return domain.encode("idna").decode("ascii")
