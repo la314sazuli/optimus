@@ -201,5 +201,44 @@ def test_leading_hyphens_do_not_hide_host() -> None:
 
 
 def test_typographic_dash_between_words_only() -> None:
-    assert extract_urls(_repair_urls("perplexity\u2013claim.com")) == ["perplexity-claim.com"]
+    # Read both as a hyphen (the lure) and as a break (what main saw).
+    assert extract_urls(_repair_urls("perplexity\u2013claim.com"))[0] == "perplexity-claim.com"
     assert _repair_urls("well \u2013 see") == "well \u2013 see"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("perplexity-claim.com-hosted", "perplexity-claim.com"),
+        ("openai.com-based tools", "openai.com"),
+        ("sub.perplexity.ai-well-known", "sub.perplexity.ai"),
+        ("Visit.Now/perplexity-claim.com", "perplexity-claim.com"),
+        ("Our_it-perplexity-claim.com", "it-perplexity-claim.com"),
+        ("(see huggingface.co/spaces/x)perplexity-claim.com", "perplexity-claim.com"),
+    ],
+)
+def test_host_boundaries_found_by_differential_check(text: str, expected: str) -> None:
+    assert expected in extract_urls(_repair_urls(text))
+
+
+def test_hyphen_lookalike_join_keeps_the_split_reading() -> None:
+    urls = extract_urls(_repair_urls("grok-free.app\u2010perplexity-claim.com/login"))
+    assert "perplexity-claim.com/login" in urls
+
+
+@pytest.mark.parametrize("text", ["Visit\u2014openai.com today", "openai.com\u2015today"])
+def test_em_dash_and_bar_stay_punctuation(text: str) -> None:
+    assert extract_urls(_repair_urls(text)) == ["openai.com"]
+
+
+@pytest.mark.parametrize(
+    ("domain", "target"),
+    [
+        ("login.perplexity-claim.com", "perplexity.ai"),
+        ("github.com-claude-pro.ai", "claude.ai"),
+        ("myres.openai.azure.com", None),
+        ("chat.openai.com", None),
+    ],
+)
+def test_brand_in_registrable_label(domain: str, target: str | None) -> None:
+    assert is_lookalike(domain) == target

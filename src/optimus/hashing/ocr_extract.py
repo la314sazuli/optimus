@@ -100,13 +100,6 @@ _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Ideographic full stops are IDNA label separators, but also CJK sentence
     # punctuation: rejoined only in front of a real domain ending.
     (re.compile(r"[\u3002\uff61](?=(?:" + _URL_TLDS + r")\b)", re.I), "."),
-    # Typographic dashes (OCR output, verbatim QR text) become "-" only inside
-    # a word, so "perplexity\u2010claim.com" stays one host while prose like
-    # "pages 10\u201312 \u2013 see" is not glued together.
-    (
-        re.compile(f"[\u2010-\u2015\u2212\u30fc\ufe58](?<={_HOST_CHAR}.)(?={_HOST_CHAR})"),
-        "-",
-    ),
     (re.compile(r"\s*\[\.\]\s*"), "."),
     (re.compile(r"\s*\(\.\)\s*"), "."),
     (re.compile(r"\s*[\[(]dot[\])]\s*", re.I), "."),
@@ -117,6 +110,14 @@ _DEFANG_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     # "openai.com / login" -> "openai.com/login", only right after an ending.
     (re.compile(r"\b(" + _URL_TLDS + r")\s+/\s*", re.I), r"\1/"),
 )
+
+# Hyphen lookalikes (OCR output, verbatim QR text) inside a word. Read both
+# ways by _repair_urls: as "-", so "perplexity\u2010claim.com" stays one host,
+# and as a break, so "grok-free.app\u2010perplexity-claim.com" still yields
+# the lure it ends with. Prose dashes between spaces ("pages 10\u201312 \u2013
+# see") never match; the em dash and horizontal bar are punctuation and are
+# not hyphen lookalikes ("Visit\u2014openai.com").
+_HYPHEN_LOOKALIKE = re.compile(f"[\u2010-\u2013\u2212\u30fc](?<={_HOST_CHAR}.)(?={_HOST_CHAR})")
 
 # Sites whose appearance in a screenshot is not, by itself, a reason for
 # suspicion: the official AI sites (which the lookalike check protects) and
@@ -307,11 +308,19 @@ def _repair_urls(text: str) -> str:
     ideographic full stop or spaces around a dot when a real domain ending
     follows ("openai . com"). Everything else is left as-is: ordinary
     sentences must not be glued into URL-shaped strings.
+
+    Text with a hyphen lookalike inside a word is returned twice, one line
+    per reading (see _HYPHEN_LOOKALIKE), so URLs from both are extracted.
     """
-    result = fold_text(text)
-    for pattern, replacement in _DEFANG_REPLACEMENTS:
-        result = pattern.sub(replacement, result)
-    return result
+    folded = fold_text(text)
+    joined = _HYPHEN_LOOKALIKE.sub("-", folded)
+    variants = [joined] if joined == folded else [joined, _HYPHEN_LOOKALIKE.sub(" ", folded)]
+    repaired = []
+    for result in variants:
+        for pattern, replacement in _DEFANG_REPLACEMENTS:
+            result = pattern.sub(replacement, result)
+        repaired.append(result)
+    return "\n".join(repaired)
 
 
 # ---------------------------------------------------------------------------

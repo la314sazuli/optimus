@@ -104,43 +104,82 @@ _URL_RE = re.compile(
     # (quadratic), and capping the label count instead let a long host hide
     # its first, brand-bearing label. It starts only at a word start (leading
     # hyphens are skipped), so no position inside a run is tried again.
-    rf"|(?:(?<![\w{_MARKS}-])|(?<=[{_NO_SPACE_SCRIPTS}]))-*+(?P<host>{_LABEL}(?:\.{_LABEL})++)"
-    r"(?P<path>/[^\s<>'\"]*)?",
+    rf"|(?:(?<![^\W_]|[{_MARKS}-])|(?<=[{_NO_SPACE_SCRIPTS}]))-*+(?P<host>{_LABEL}(?:\.{_LABEL})++)",
     re.IGNORECASE,
 )
 _HOST_CHAR_RE = re.compile(_HOST_CHAR)
+# A bare host's path, attached in _bare_host only when the host is kept
+# whole: in the pattern it let a rejected run ("Visit.Now") swallow the real
+# host after it ("/perplexity-claim.com").
+_PATH_RE = re.compile(r"/[^\s<>'\"]*")
 
 
-def _bare_host(match: re.Match[str], text: str) -> str | None:
-    """The host (plus path) a bare dotted run stands for, or None.
+def _cut_at_hyphen(label: str) -> str | None:
+    """``label`` up to its first hyphen when that prefix is a domain ending.
+
+    "com-based", "ai-well-known", "com-now" (an en dash rejoined by the
+    repair step): the host ended at the ending and the hyphenated word after
+    it is prose.
+    """
+    prefix = label.split("-", 1)[0]
+    return prefix if prefix != label and _ENDING_RE.fullmatch(prefix) else None
+
+
+def _bare_host(match: re.Match[str], text: str) -> tuple[str | None, int]:
+    """The host (plus path) a bare dotted run stands for, and where it ends.
 
     Trailing labels are dropped until the last one is a real domain ending,
-    so "openai.com.example" yields "openai.com". A run that stopped inside a
-    word (a label over 63 characters) loses that partial label first.
+    so "openai.com.example" yields "openai.com"; a label that only starts
+    with an ending is cut there ("openai.com-based" yields "openai.com"). A
+    run that stopped inside a word (a label over 63 characters) loses that
+    partial label, or the part of it after the first hyphen.
     """
     labels = match["host"].split(".")
     end = match.end("host")
+    trimmed = False
     if end < len(text) and (_HOST_CHAR_RE.match(text, end) or text[end] == "_"):
-        labels.pop()
-    trimmed = len(labels) < match["host"].count(".") + 1
-    if labels and labels[-1].endswith("-"):  # "openai.com- now"
-        labels[-1] = labels[-1].rstrip("-")
+        cut = labels[-1].split("-", 1)[0]
+        if cut != labels[-1]:
+            labels[-1] = cut
+        else:
+            labels.pop()
         trimmed = True
     while len(labels) > 1 and not _ENDING_RE.fullmatch(labels[-1]):
-        labels.pop()
+        cut = _cut_at_hyphen(labels[-1])
+        if cut:
+            labels[-1] = cut
+        else:
+            labels.pop()
         trimmed = True
-    if len(labels) < 2:  # a host is at least "name.ending"
-        return None
+    if len(labels) < 2 or not labels[0]:  # a host is at least "name.ending"
+        return None, end
     host = ".".join(labels)
-    return host if trimmed or not match["path"] else host + match["path"]
+    path = None if trimmed else _PATH_RE.match(text, end)
+    if not path:
+        return host, end
+    # An unbalanced ")" closes the prose around the link, as in Markdown and
+    # autolinkers: "(see huggingface.co/x)perplexity-claim.com" holds two.
+    tail = path.group()
+    close = tail.find(")")
+    if close != -1 and "(" not in tail[:close]:
+        tail = tail[:close]
+    return host + tail, end + len(tail)
 
 
 def extract_urls(text: str) -> list[str]:
     """Extract URLs from text. Returns deduplicated, ordered list."""
     seen: set[str] = set()
     urls: list[str] = []
+    consumed = 0  # end of the last kept bare host's path: not rescanned
     for match in _URL_RE.finditer(text):
-        found = _bare_host(match, text) if match["host"] else match.group()
+        if match.start() < consumed:
+            continue
+        if match["host"]:
+            found, consumed = _bare_host(match, text)
+            if found is None:
+                consumed = 0
+        else:
+            found = match.group()
         if not found:
             continue
         url = found.rstrip(".,;:!?)")

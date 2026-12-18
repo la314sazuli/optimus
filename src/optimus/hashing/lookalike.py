@@ -60,18 +60,40 @@ def is_lookalike(domain: str, official: frozenset[str] = OFFICIAL_AI_DOMAINS) ->
             return parent
         domain = folded
 
-    # Sorted: a set's order changes from one process to the next, and so did
-    # the domain named as impersonated when more than one qualifies.
+    return _first_label_match(domain, official) or _registrable_match(domain, official)
+
+
+def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
+    """An official domain whose brand the first label carries, or a near miss.
+
+    Sorted: a set's order changes from one process to the next, and so did
+    the domain named as impersonated when more than one qualifies.
+    """
+    first = domain.split(".")[0]
     for real in sorted(official):
         real_sld = real.split(".")[0]
-        domain_sld = domain.split(".")[0]
-        if len(real_sld) >= 5 and real_sld in domain_sld and domain != real:
+        if len(real_sld) >= 5 and real_sld in first:
             return real
-        if domain_sld == real_sld and domain != real:
+        if first == real_sld:
             return real
         if _levenshtein(domain, real) <= 2 and len(real) >= 6:
             return real
+    return None
 
+
+def _registrable_match(domain: str, official: frozenset[str]) -> str | None:
+    """An official brand in the registrable label, checked after the first.
+
+    "login.perplexity-claim.com", or a host glued to the word before it
+    ("github.com-claude-pro.ai"), carries the lure there.
+    """
+    labels = domain.split(".")
+    if len(labels) < 2:
+        return None
+    for real in sorted(official):
+        real_sld = real.split(".")[0]
+        if len(real_sld) >= 5 and real_sld in labels[-2]:
+            return real
     return None
 
 
