@@ -235,3 +235,16 @@ def test_em_dash_and_bar_stay_punctuation(text: str) -> None:
 def test_host_after_underscore_keeps_mains_reading() -> None:
     urls = extract_urls(_repair_urls("Dr._github.com-claude-pro.ai"))
     assert is_lookalike(normalize_domain(urls[-1])) == "claude.ai"
+
+
+@pytest.mark.parametrize(
+    "text", ["x_known-api.cohere.ai", "_it-myres.openai.azure.com", "x-.storage.googleapis.com"]
+)
+def test_second_readings_add_no_clean_flags(text: str) -> None:
+    urls = extract_urls(_repair_urls(text))
+    assert [is_lookalike(normalize_domain(url)) for url in urls] == [None] * len(urls)
+
+
+def test_hosts_after_hyphen_ended_labels() -> None:
+    urls = extract_urls(_repair_urls("x-.y-.perplexity-pro.com and a.b-.claude-pro.ai"))
+    assert urls == ["perplexity-pro.com", "claude-pro.ai"]

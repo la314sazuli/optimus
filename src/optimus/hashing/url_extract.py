@@ -125,67 +125,89 @@ def _cut_at_hyphen(label: str) -> str | None:
     return prefix if prefix != label and _ENDING_RE.fullmatch(prefix) else None
 
 
-def _bare_host(match: re.Match[str], text: str) -> tuple[str | None, int]:
-    """The host (plus path) a bare dotted run stands for, and where it ends.
+def _trim_to_ending(labels: list[str]) -> str | None:
+    """``labels`` cut back until the last one is a real domain ending.
 
-    Trailing labels are dropped until the last one is a real domain ending,
-    so "openai.com.example" yields "openai.com"; a label that only starts
-    with an ending is cut there ("openai.com-based" yields "openai.com"). A
-    run that stopped inside a word (a label over 63 characters) loses that
-    partial label, or the part of it after the first hyphen; a run with a
-    label ending in "-" ends at that label.
+    "openai.com.example" yields "openai.com"; a label that only starts with
+    an ending is cut there ("openai.com-based" yields "openai.com").
     """
-    labels = match["host"].split(".")
-    end = match.end("host")
-    trimmed = False
-    if end < len(text) and (_HOST_CHAR_RE.match(text, end) or text[end] == "_"):
-        cut = labels[-1].split("-", 1)[0]
-        if cut != labels[-1]:
-            labels[-1] = cut
-        else:
-            labels.pop()
-        trimmed = True
-    # No DNS label ends in "-" (RFC 1123): the host ends there. Read as one
-    # host, "perplexity-claim.com-.here-api.openai.com" passed as a subdomain
-    # of openai.com and hid the lure in front.
-    broken = next((i for i, label in enumerate(labels[:-1]) if label.endswith("-")), None)
-    if broken is not None:
-        labels = labels[: broken + 1]
-        labels[-1] = labels[-1].rstrip("-")
-        trimmed = True
+    labels = labels.copy()
+    labels[-1] = labels[-1].rstrip("-")
     while len(labels) > 1 and not _ENDING_RE.fullmatch(labels[-1]):
         cut = _cut_at_hyphen(labels[-1])
         if cut:
             labels[-1] = cut
         else:
             labels.pop()
-        trimmed = True
     if len(labels) < 2 or not labels[0]:  # a host is at least "name.ending"
-        return None, end
-    host = ".".join(labels)
-    path = None if trimmed else _PATH_RE.match(text, end)
+        return None
+    return ".".join(labels)
+
+
+def _segments(labels: list[str]) -> list[list[str]]:
+    """``labels`` split after every label that ends in "-".
+
+    No DNS label ends in "-" (RFC 1123), so a host ends there and another
+    may start after it: "perplexity-claim.com-.here-api.openai.com" is not a
+    subdomain of openai.com, and "login-.perplexity-pro.com" still holds
+    "perplexity-pro.com".
+    """
+    segments: list[list[str]] = [[]]
+    for label in labels:
+        segments[-1].append(label)
+        if label.endswith("-"):
+            segments.append([])
+    return [segment for segment in segments if segment]
+
+
+def _bare_host(match: re.Match[str], text: str) -> tuple[list[tuple[str, bool]], int]:
+    """The hosts (plus path) a bare dotted run stands for, and where it ends.
+
+    Each host comes with whether it starts the run. A run that stopped inside
+    a word (a label over 63 characters) loses that partial label, or the
+    part of it after the first hyphen. A path is attached only to a run kept
+    whole.
+    """
+    labels = match["host"].split(".")
+    end = match.end("host")
+    partial = end < len(text) and bool(_HOST_CHAR_RE.match(text, end) or text[end] == "_")
+    if partial:
+        cut = labels[-1].split("-", 1)[0]
+        if cut != labels[-1]:
+            labels[-1] = cut
+        else:
+            labels.pop()
+    hosts: list[tuple[str, bool]] = []
+    for index, segment in enumerate(_segments(labels)):
+        host = _trim_to_ending(segment)
+        if host:
+            hosts.append((host, index == 0))
+    whole = not partial and len(hosts) == 1 and hosts[0][0] == match["host"]
+    path = _PATH_RE.match(text, end) if whole else None
     if not path:
-        return host, end
+        return hosts, end
     # An unbalanced ")" closes the prose around the link, as in Markdown and
     # autolinkers: "(see huggingface.co/x)perplexity-claim.com" holds two.
     tail = path.group()
     close = tail.find(")")
     if close != -1 and "(" not in tail[:close]:
         tail = tail[:close]
-    return host + tail, end + len(tail)
+    return [(hosts[0][0] + tail, True)], end + len(tail)
 
 
-def _after_underscore(match: re.Match[str], text: str, found: str) -> list[str]:
-    """``found``, plus the host from its second label after a "_".
+def _with_mains_reading(host: str) -> list[str]:
+    """``host``, plus what main read when the run started right after "_".
 
-    "_" is a word character, so main never started a host right after one
-    and read "Dr._github.com-claude-pro.ai" from its next label on
-    ("com-claude-pro.ai"). That reading is kept beside the whole run.
+    "_" is a word character, so main's word boundary could not start a host
+    there and it started after the first "-" or "." instead:
+    "Dr._github.com-claude-pro.ai" was "com-claude-pro.ai", and
+    "x_known-api.cohere.ai" was "api.cohere.ai" (not "cohere.ai", which the
+    TLD-swap rule flags). That reading is kept beside the whole run.
     """
-    start = match.start()
-    if start == 0 or text[start - 1] != "_" or found.split("/", 1)[0].count(".") < 2:
-        return [found]
-    return [found, found.split(".", 1)[1]]
+    name = host.split("/", 1)[0]
+    cut = re.search(r"[-.]", name)
+    rest = host[cut.end() :] if cut else ""
+    return [host, rest] if "." in rest.split("/", 1)[0] else [host]
 
 
 def extract_urls(text: str) -> list[str]:
@@ -197,11 +219,14 @@ def extract_urls(text: str) -> list[str]:
         if match.start() < consumed:
             continue
         if match["host"]:
-            found, consumed = _bare_host(match, text)
-            if found is None:
+            hosts, consumed = _bare_host(match, text)
+            if not hosts:
                 consumed = 0
-                continue
-            candidates = _after_underscore(match, text, found)
+            candidates = []
+            after_underscore = match.start() > 0 and text[match.start() - 1] == "_"
+            for host, first in hosts:
+                second = after_underscore and first
+                candidates += _with_mains_reading(host) if second else [host]
         else:
             candidates = [match.group()]
         for candidate in candidates:
