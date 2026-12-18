@@ -14,7 +14,7 @@ import numpy as np
 from optimus.hashing.lookalike import OFFICIAL_AI_DOMAINS as OFFICIAL_AI_DOMAINS
 from optimus.hashing.lookalike import is_lookalike as is_lookalike
 from optimus.hashing.ocr_metrics import record_ocr_run
-from optimus.hashing.unicode_fold import fold_text
+from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 
 # Phishing signal engine — weighted rules with risk scoring.
 # Each rule: (category, weight, regex). Higher weight = stronger signal.
@@ -106,13 +106,29 @@ _URL_TLDS = (
 # _URL_TLDS so the defang rejoins below stay on the curated list.
 _URL_ENDINGS = r"[a-z]{2}|" + "|".join(t for t in _URL_TLDS.split("|") if len(t) > 2) + "|gle"
 
+# Characters a host label may hold: ASCII, plus the scripts whose letters
+# read as Latin (Latin with diacritics, IPA and small capitals, Greek,
+# Cyrillic, Armenian), so a homoglyph host ("\u0441laude.ai" with a Cyrillic
+# first letter) is kept whole for the lookalike check instead of being cut to
+# its ASCII tail. Han, Kana, Hangul, Thai ... are deliberately left out: that
+# prose has no spaces, and "\u6211\u559c\u6b22google.com" must not become one
+# host. They count as a boundary instead, so the ASCII host after them is
+# still found.
+_HOST_CHARS = (
+    "a-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02af\u0300-\u036f\u0370-\u03ff"
+    "\u0400-\u052f\u0531-\u0587\u1d00-\u1dbf\u1e00-\u1eff"
+)
+# A DNS label is at most 63 characters, and a host is held to 10 labels before
+# its ending (a longer one still matches from a later label). Both bounds keep
+# the scan linear: unbounded, a long run of "a-a-a-..." or "a.a.a...." with no
+# ending made every start position rescan the rest of the text (quadratic).
+_LABEL = f"[{_HOST_CHARS}](?:[{_HOST_CHARS}-]{{0,61}}[{_HOST_CHARS}])?"
+
 _URL_RE = re.compile(
     r"https?://[^\s<>'\"]+"
     r"|www\.[^\s<>'\"]+"
-    # Labels may be non-Latin, so a homoglyph host ("\u0441laude.ai" with a
-    # Cyrillic first letter) is kept whole for the lookalike check instead of
-    # being cut to its ASCII tail.
-    r"|\b(?:[^\W_](?:(?:[^\W_]|-)*[^\W_])?\.)+(?:" + _URL_ENDINGS + r")\b(?:/[^\s<>'\"]*)?",
+    rf"|(?<![{_HOST_CHARS}_])(?:{_LABEL}\.){{1,10}}(?:{_URL_ENDINGS})(?![{_HOST_CHARS}_])"
+    r"(?:/[^\s<>'\"]*)?",
     re.IGNORECASE,
 )
 
@@ -359,7 +375,9 @@ def find_phishing_signals(
     """
     if not text:
         return [], 0, "none"
-    text = fold_text(text)  # "cl\u200baim" must still read as "claim"
+    # Match on the Latin skeleton: "cl\u200baim", "\u0441laim" (Cyrillic) and
+    # "cl\u00e1im" must all still read as "claim".
+    text = latin_skeleton(text)
 
     matched: list[str] = []
     seen: set[str] = set()

@@ -13,10 +13,17 @@ patched so no Tesseract binary is needed, and everything after runs for real.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from optimus.hashing import ocr_extract
-from optimus.hashing.ocr_extract import _repair_urls, extract_urls, is_lookalike
+from optimus.hashing.ocr_extract import (
+    _repair_urls,
+    extract_urls,
+    find_phishing_signals,
+    is_lookalike,
+)
 from optimus.services.detection import riskscan
 
 
@@ -133,3 +140,47 @@ def test_unrelated_idn_domains_are_not_lookalikes(domain: str) -> None:
 def test_ordinary_non_latin_prose_yields_no_urls() -> None:
     assert extract_urls(_repair_urls("Привет. Как дела? Всё хорошо.")) == []
     assert extract_urls(_repair_urls("こんにちは。元気ですか。")) == []
+
+
+# --- v2: review follow-ups ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a." * 8000, "\u0430." * 8000, "a." * 8000 + "1", "a-" * 8000],
+    ids=["ascii dots", "cyrillic dots", "dots then digit", "ascii hyphens"],
+)
+def test_dotted_run_without_ending_extracts_in_linear_time(text: str) -> None:
+    # Quadratic on origin/main too (~14s for "a." * 8000): every start position
+    # rescanned the rest of the run looking for an ending.
+    start = time.perf_counter()
+    extract_urls(_repair_urls(text))
+    assert time.perf_counter() - start < 0.5
+
+
+def test_host_with_many_labels_still_matches_its_tail() -> None:
+    host = ".".join(["x"] * 14) + ".perplexity-claim.com"
+    assert extract_urls(host)[0].endswith("perplexity-claim.com")
+
+
+def test_bare_host_followed_by_unknown_label_still_matches() -> None:
+    assert extract_urls("see openai.com.example now") == ["openai.com"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u041f\u0440\u0438\u0432\u0435\u0442! \u0421\u0435\u0433\u043e\u0434\u043d\u044f "
+        "\u043c\u044b \u043e\u0431\u0441\u0443\u0436\u0434\u0430\u0435\u043c "
+        "\u043d\u043e\u0432\u043e\u0441\u0442\u0438.",  # ordinary Russian prose
+        "\u039f\u03c5\u03b4\u03ad\u03bd \u03c3\u03c7\u03cc\u03bb\u03b9\u03bf",  # Greek prose
+        "caf\u00e9 cr\u00e8me br\u00fbl\u00e9e",
+    ],
+)
+def test_non_latin_prose_gains_no_signals_from_skeleton(text: str) -> None:
+    assert find_phishing_signals(text)[0] == []
+
+
+def test_returned_text_is_not_rewritten_by_the_skeleton(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "\u0441laim at \u0441laude.ai"
+    assert _analyze_ocr(monkeypatch, text)["text"] == text

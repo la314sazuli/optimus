@@ -47,9 +47,12 @@ def is_lookalike(domain: str, official: frozenset[str] = OFFICIAL_AI_DOMAINS) ->
     if _official_parent(domain, official):
         return None
 
-    # A cross-script homoglyph (Cyrillic "\u0441" in "\u0441laude.ai") reaches here as
-    # punycode, which no rule below recognises. Compare its Latin skeleton
-    # instead: a skeleton that *is* an official domain is a pure homoglyph.
+    # A homoglyph (Cyrillic "\u0441" in "\u0441laude.ai", or "cl\u00e0ude.ai")
+    # reaches here as punycode, which no rule below recognises. Compare its
+    # Latin skeleton instead: a skeleton that *is* an official domain is a
+    # pure homoglyph. The skeleton may stay partly non-Latin
+    # ("claude-\u0432xo\u0434.ai"); the rules below then run on it, so the
+    # mapped brand still matches.
     folded = skeleton(domain)
     if folded != domain:
         parent = _official_parent(folded, official)
