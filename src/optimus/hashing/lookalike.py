@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from optimus.hashing.brand_owned import BRAND_OWNED_DOMAINS
 from optimus.hashing.unicode_fold import skeleton
 
 # Official domains of major AI companies — used for lookalike detection.
@@ -31,7 +32,11 @@ OFFICIAL_AI_DOMAINS: frozenset[str] = frozenset(
 )
 
 
-def is_lookalike(domain: str, official: frozenset[str] = OFFICIAL_AI_DOMAINS) -> str | None:
+def is_lookalike(
+    domain: str,
+    official: frozenset[str] = OFFICIAL_AI_DOMAINS,
+    owned: frozenset[str] = BRAND_OWNED_DOMAINS,
+) -> str | None:
     """Return the official domain this domain is impersonating, or None.
 
     Detects: exact match (safe), cross-script homoglyphs, lookalike
@@ -46,6 +51,12 @@ def is_lookalike(domain: str, official: frozenset[str] = OFFICIAL_AI_DOMAINS) ->
     # ``chatgpt.openai.com`` is not reported as impersonating ``chatgpt.com``.
     if _official_parent(domain, official):
         return None
+    # So is a domain the brand (or another established owner) holds, such as
+    # ``googleapis.com``, ``google.de`` or ``x.com``. Checked on the domain as
+    # written only: a homoglyph of one is a lure, caught below.
+    owner = _official_parent(domain, owned)
+    if owner:
+        return _owned_subdomain_match(domain, owner, official)
 
     # A homoglyph (Cyrillic "\u0441" in "\u0441laude.ai", or "cl\u00e0ude.ai")
     # reaches here as punycode, which no rule below recognises. Compare its
@@ -55,7 +66,7 @@ def is_lookalike(domain: str, official: frozenset[str] = OFFICIAL_AI_DOMAINS) ->
     # mapped brand still matches.
     folded = skeleton(domain)
     if folded != domain:
-        parent = _official_parent(folded, official)
+        parent = _official_parent(folded, official) or _official_parent(folded, owned)
         if parent:
             return parent
         domain = folded
@@ -79,6 +90,20 @@ def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
         if _levenshtein(domain, real) <= 2 and len(real) >= 6:
             return real
     return None
+
+
+def _owned_subdomain_match(domain: str, owner: str, official: frozenset[str]) -> str | None:
+    """The brand carried by the labels in front of a brand-owned domain, if any.
+
+    Some of these hosts let anyone pick a subdomain (a bucket in
+    ``<bucket>.storage.googleapis.com``, a resource in
+    ``<resource>.openai.azure.com``), so ``perplexity-claim.com.storage.
+    googleapis.com`` is still a lure. Only those leading labels are judged;
+    the owned suffix is what would otherwise trip the rules.
+    """
+    if domain == owner:
+        return None
+    return _first_label_match(skeleton(domain[: -len(owner) - 1]), official)
 
 
 def _official_parent(domain: str, official: frozenset[str]) -> str | None:
