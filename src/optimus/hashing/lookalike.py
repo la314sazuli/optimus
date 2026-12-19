@@ -96,11 +96,12 @@ _TOKEN_SPLIT_RE = re.compile(r"[-_0-9]+")
 # and a word missing here only leaves a host as it was before.
 _LURE_WORDS = frozenset(
     {
-        "access", "account", "airdrop", "auth", "beta", "bonus", "claim",
-        "claims", "credit", "credits", "drop", "event", "free", "gift", "gifts",
-        "giveaway", "login", "nitro", "official", "plus", "premium", "pro",
-        "promo", "reward", "rewards", "signin", "support", "token", "tokens",
-        "verify", "wallet",
+        "access", "account", "ai", "airdrop", "api", "app", "auth", "beta",
+        "bonus", "chat", "claim", "claims", "credit", "credits", "drop", "event",
+        "free", "gift", "gifts", "giveaway", "gpt", "help", "hq", "login", "my",
+        "nitro", "official", "online", "pay", "plus", "premium", "pro", "promo",
+        "reward", "rewards", "secure", "signin", "sso", "support", "token",
+        "tokens", "verify", "wallet", "web",
     }
 )  # fmt: skip
 
@@ -155,15 +156,27 @@ def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
 
 
 def _carries_brand(tokens: list[str], brand: str) -> bool:
-    """Whether a token is ``brand``, or ``brand`` glued to a lure word."""
+    """Whether a token is ``brand``, alone or glued to lure words.
+
+    Up to two lure words on each side (``freeperplexityclaim``,
+    ``perplexityfreeclaim``): one word per side was bypassed by gluing on a
+    second.
+    """
     for token in tokens:
-        if token == brand:
-            return True
-        if token.startswith(brand) and token[len(brand) :] in _LURE_WORDS:
-            return True
-        if token.endswith(brand) and token[: -len(brand)] in _LURE_WORDS:
-            return True
+        start = token.find(brand)
+        while start != -1:
+            left, right = token[:start], token[start + len(brand) :]
+            if _lure_words(left) and _lure_words(right):
+                return True
+            start = token.find(brand, start + 1)
     return False
+
+
+def _lure_words(text: str) -> bool:
+    """Whether ``text`` is empty, or one or two lure words run together."""
+    if not text or text in _LURE_WORDS:
+        return True
+    return any(text[:i] in _LURE_WORDS and text[i:] in _LURE_WORDS for i in range(1, len(text)))
 
 
 def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
