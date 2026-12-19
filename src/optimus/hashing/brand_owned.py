@@ -234,6 +234,9 @@ BRAND_OWNED_DOMAINS: frozenset[str] = frozenset(
         "x.com",
         "meta.com",
         "gemini.com",
+        # Ollama (ollama.com, ollama.ai): "ollama" carries "llama".
+        "ollama.com",
+        "ollama.ai",
         *("google." + suffix for suffix in _GOOGLE_COUNTRY_SUFFIXES),
     }
 )
