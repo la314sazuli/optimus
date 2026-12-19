@@ -93,11 +93,11 @@ def _label_match(domain: str, official: frozenset[str]) -> str | None:
 # "c1aude", "g00gle", "rnidjourney", "anthroplc". Each reading folds them on
 # both sides of a comparison. "1" is read once as "i" and once as "l"; the
 # last reading also merges "i" and "l", which OCR confuses with no digit.
-_STAND_INS = "0|3457"
+_STAND_INS = "0|34579"
 _READINGS = (
-    str.maketrans("1" + _STAND_INS, "i" + "oleast"),
-    str.maketrans("1" + _STAND_INS, "l" + "oleast"),
-    str.maketrans("1i" + _STAND_INS, "ll" + "oleast"),
+    str.maketrans("1" + _STAND_INS, "i" + "oleastg"),
+    str.maketrans("1" + _STAND_INS, "l" + "oleastg"),
+    str.maketrans("1i" + _STAND_INS, "ll" + "oleastg"),
 )
 _FOLD_PAIRS = (("rn", "m"), ("vv", "w"))
 
@@ -233,7 +233,8 @@ def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
             return real
         if first == real_sld:
             return real
-        if _levenshtein(domain, real) <= 2 and len(real) >= 6:
+        # Distance is at least the length gap; skip the quadratic table.
+        if len(real) >= 6 and abs(len(domain) - len(real)) <= 2 and _levenshtein(domain, real) <= 2:
             return real
     return None
 
