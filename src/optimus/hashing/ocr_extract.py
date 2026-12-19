@@ -13,7 +13,8 @@ import numpy as np
 # Lookalike detection lives in its own module; re-exported for callers here.
 from optimus.hashing.lookalike import OFFICIAL_AI_DOMAINS as OFFICIAL_AI_DOMAINS
 from optimus.hashing.lookalike import is_lookalike as is_lookalike
-from optimus.hashing.markdown_marks import strip_markdown_marks
+from optimus.hashing.markdown_marks import READING_BREAK, strip_markdown_marks
+from optimus.hashing.obfuscated_words import deobfuscated_readings
 from optimus.hashing.ocr_metrics import record_ocr_run
 from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 
@@ -353,6 +354,9 @@ def find_phishing_signals(
     # Match on the Latin skeleton: "cl\u200baim", "\u0441laim" (Cyrillic) and
     # "cl\u00e1im" must all still read as "claim".
     text = strip_markdown_marks(latin_skeleton(text))
+    # Also read "C l a i m", "F.R.E.E" and "fr33 N1tro" as the words they
+    # spell; added to the text as written, so no rule stops matching.
+    text += READING_BREAK + deobfuscated_readings(text)
 
     matched: list[str] = []
     seen: set[str] = set()
