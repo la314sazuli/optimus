@@ -83,7 +83,7 @@ def is_lookalike(
             )
         domain = folded
 
-    return _label_match(domain, official) or _folded_match(domain, official)
+    return _any_label_match(domain, official)
 
 
 def _label_match(domain: str, official: frozenset[str], *, near_miss: bool = True) -> str | None:
@@ -297,11 +297,23 @@ def _owned_subdomain_match(domain: str, owner: str, official: frozenset[str]) ->
     ``<bucket>.storage.googleapis.com``, a resource in
     ``<resource>.openai.azure.com``), so ``perplexity-claim.com.storage.
     googleapis.com`` is still a lure. Only those leading labels are judged;
-    the owned suffix is what would otherwise trip the rules.
+    the owned suffix is what would otherwise trip the rules. They get every
+    label rule and the stand-in fold, as a host of their own and again in
+    front of a placeholder registrable domain, so that a throwaway label in
+    front (``visit.perplexity-claim.com.storage``) is still behind one.
     """
     if domain == owner:
         return None
-    return _first_label_match(skeleton(domain[: -len(owner) - 1]), official)
+    leading = skeleton(domain[: -len(owner) - 1])
+    return _any_label_match(leading, official) or _any_label_match(leading + _PLACEHOLDER, official)
+
+
+# Stands in for the owned suffix: a reserved name (RFC 2606) no brand is near.
+_PLACEHOLDER = ".invalid"
+
+
+def _any_label_match(domain: str, official: frozenset[str]) -> str | None:
+    return _label_match(domain, official) or _folded_match(domain, official)
 
 
 def _official_parent(domain: str, official: frozenset[str]) -> str | None:
