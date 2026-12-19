@@ -44,9 +44,7 @@ CLEAN = [
     "registry.ollama.ai",
     "cdn.midjourney.app",
     "storage.googleapis.com",
-    "blog.perplexityfan.example",
     "www.claimsperplexed.com",
-    "login.perplexityclaimed.com",
     "a.freebies.com",
 ]
 
