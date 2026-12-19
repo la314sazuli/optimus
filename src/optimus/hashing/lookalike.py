@@ -91,6 +91,18 @@ def is_lookalike(
 # means one more label is judged, and that label is a generic word.
 _SECOND_LEVEL = frozenset({"ac", "co", "com", "edu", "gov", "ltd", "ne", "net", "or", "org"})
 _TOKEN_SPLIT_RE = re.compile(r"[-_0-9]+")
+# Words a lure glues to a brand with no separator (``perplexityclaim``,
+# ``freechatgpt``). A fixed list: a substring match flags ``togetherness``,
+# and a word missing here only leaves a host as it was before.
+_LURE_WORDS = frozenset(
+    {
+        "access", "account", "airdrop", "auth", "beta", "bonus", "claim",
+        "claims", "credit", "credits", "drop", "event", "free", "gift", "gifts",
+        "giveaway", "login", "nitro", "official", "plus", "premium", "pro",
+        "promo", "reward", "rewards", "signin", "support", "token", "tokens",
+        "verify", "wallet",
+    }
+)  # fmt: skip
 
 
 def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
@@ -137,9 +149,21 @@ def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
         for i, label, tokens in tokenised:
             if label == brand and i == keep - 1:
                 continue
-            if brand in tokens:
+            if _carries_brand(tokens, brand):
                 return real
     return None
+
+
+def _carries_brand(tokens: list[str], brand: str) -> bool:
+    """Whether a token is ``brand``, or ``brand`` glued to a lure word."""
+    for token in tokens:
+        if token == brand:
+            return True
+        if token.startswith(brand) and token[len(brand) :] in _LURE_WORDS:
+            return True
+        if token.endswith(brand) and token[: -len(brand)] in _LURE_WORDS:
+            return True
+    return False
 
 
 def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
