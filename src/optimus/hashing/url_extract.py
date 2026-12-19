@@ -96,7 +96,9 @@ HOST_CHAR = f"(?:(?![{_NO_SPACE_SCRIPTS}])[^\\W_]|[{_MARKS}])"
 _LABEL = f"{HOST_CHAR}(?:{HOST_CHAR}|-){{0,62}}+"
 
 _URL_RE = re.compile(
-    r"https?://[^\s<>'\"]+"
+    # Any run of slashes and backslashes after the scheme: a browser opens
+    # "https:\\evil.example\@openai.com" at evil.example.
+    r"https?:[/\\]+[^\s<>'\"]+"
     r"|www\.[^\s<>'\"]+"
     # A bare host: the whole dotted run, taken possessively and trimmed back
     # to a real ending in _bare_host. Matching "labels + ending" directly made

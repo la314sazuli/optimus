@@ -19,6 +19,7 @@ from optimus.hashing.unicode_fold import fold_text, latin_skeleton
 # URL extraction lives in its own module; re-exported for callers here.
 from optimus.hashing.url_extract import HOST_CHAR, URL_TLDS
 from optimus.hashing.url_extract import extract_urls as extract_urls
+from optimus.hashing.url_path import as_http_url, routed_path
 
 # Phishing signal engine — weighted rules with risk scoring.
 # Each rule: (category, weight, regex). Higher weight = stronger signal.
@@ -400,7 +401,7 @@ def _is_trusted_url(url: str) -> bool:
     if not domain or domain not in _NO_BONUS_HOSTS:
         return False
     if domain in _DISCORD_HOSTS:
-        path = urlparse(_as_http_url(url)).path
+        path = routed_path(urlparse(as_http_url(url)).path)
         if _DISCORD_RISKY_PATH.match(path):
             return False
     return True
@@ -413,18 +414,6 @@ def _has_untrusted_url(urls: list[str] | None) -> bool:
 
 # Label separators IDNA maps to ".", so each can end a fully qualified host.
 _ROOT_DOTS = ".\u3002\uff0e\uff61"
-
-
-def _as_http_url(url: str) -> str:
-    """``url`` with a scheme, and ``\\`` read as ``/`` as a browser does.
-
-    For http and https the WHATWG URL Standard treats a backslash exactly like
-    a slash, so ``https://evil.example\\@openai.com`` opens ``evil.example``;
-    ``urlparse`` would instead read ``openai.com`` as its host.
-    """
-    if not url.startswith(("http://", "https://")):
-        url = "http://" + url
-    return url.replace("\\", "/")
 
 
 # Code points a browser refuses in a domain once it is percent-decoded
@@ -454,7 +443,7 @@ def normalize_domain(url: str) -> str:
     rather than reading as the host "www".
     """
     try:
-        domain = urlparse(_as_http_url(url)).hostname
+        domain = urlparse(as_http_url(url)).hostname
         if domain is None:
             return ""
         domain = _decode_host(domain).lower().rstrip(_ROOT_DOTS)
