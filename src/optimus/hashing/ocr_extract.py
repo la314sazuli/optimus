@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import cv2
 import numpy as np
@@ -400,7 +400,7 @@ def _is_trusted_url(url: str) -> bool:
     if not domain or domain not in _NO_BONUS_HOSTS:
         return False
     if domain in _DISCORD_HOSTS:
-        path = urlparse(url if url.startswith(("http://", "https://")) else "http://" + url).path
+        path = urlparse(_as_http_url(url)).path
         if _DISCORD_RISKY_PATH.match(path):
             return False
     return True
@@ -415,21 +415,49 @@ def _has_untrusted_url(urls: list[str] | None) -> bool:
 _ROOT_DOTS = ".\u3002\uff0e\uff61"
 
 
-def normalize_domain(url: str) -> str:
-    """Extract the bare domain from a URL: lowercase, strip www., punycode.
+def _as_http_url(url: str) -> str:
+    """``url`` with a scheme, and ``\\`` read as ``/`` as a browser does.
 
-    The trailing root dot of a fully qualified host ("openai.com.") is
-    dropped: browsers and DNS open it as the same host. So are the
-    ideographic and fullwidth stops IDNA maps to it ("openai.com\u3002"), and
-    a bare "www." stays empty rather than reading as the host "www".
+    For http and https the WHATWG URL Standard treats a backslash exactly like
+    a slash, so ``https://evil.example\\@openai.com`` opens ``evil.example``;
+    ``urlparse`` would instead read ``openai.com`` as its host.
     """
     if not url.startswith(("http://", "https://")):
         url = "http://" + url
+    return url.replace("\\", "/")
+
+
+# Code points a browser refuses in a domain once it is percent-decoded
+# (WHATWG "forbidden domain code point"): C0 controls, space, DEL and these.
+_FORBIDDEN_HOST_CHARS = frozenset("#%/:<>?@[\\]^|") | {chr(c) for c in range(0x21)} | {"\x7f"}
+
+
+def _decode_host(host: str) -> str:
+    """Percent-decode ``host`` as a browser does; "" if it would refuse it."""
+    if "%" not in host:
+        return host
+    host = unquote(host, errors="strict")
+    if _FORBIDDEN_HOST_CHARS.intersection(host):
+        return ""
+    return host
+
+
+def normalize_domain(url: str) -> str:
+    """Extract the bare domain from a URL: lowercase, strip www., punycode.
+
+    The host is the one a browser opens: a backslash ends it like a slash,
+    and a percent-encoded host (``%70erplexity-claim.com``) is decoded, or
+    read as no host at all if the browser would refuse it. The trailing root
+    dot of a fully qualified host ("openai.com.") is dropped: browsers and
+    DNS open it as the same host. So are the ideographic and fullwidth stops
+    IDNA maps to it ("openai.com\u3002"), and a bare "www." stays empty
+    rather than reading as the host "www".
+    """
     try:
-        domain = urlparse(url).hostname
+        domain = urlparse(_as_http_url(url)).hostname
         if domain is None:
             return ""
-        domain = domain.lower().rstrip(_ROOT_DOTS)
+        domain = _decode_host(domain).lower().rstrip(_ROOT_DOTS)
         if domain.startswith("www.") or domain == "www":
             domain = domain[4:]
         return domain.encode("idna").decode("ascii")
