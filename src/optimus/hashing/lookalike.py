@@ -82,7 +82,48 @@ def is_lookalike(
             )
         domain = folded
 
+    return _label_match(domain, official) or _folded_match(domain, official)
+
+
+def _label_match(domain: str, official: frozenset[str]) -> str | None:
     return _first_label_match(domain, official) or _inner_label_match(domain, official)
+
+
+# Stand-ins OCR and leetspeak use for the letters of a brand: "0pena1",
+# "c1aude", "g00gle", "rnidjourney", "anthroplc". Each reading folds them on
+# both sides of a comparison. "1" is read once as "i" and once as "l"; the
+# last reading also merges "i" and "l", which OCR confuses with no digit.
+_STAND_INS = "0|3457"
+_READINGS = (
+    str.maketrans("1" + _STAND_INS, "i" + "oleast"),
+    str.maketrans("1" + _STAND_INS, "l" + "oleast"),
+    str.maketrans("1i" + _STAND_INS, "ll" + "oleast"),
+)
+_FOLD_PAIRS = (("rn", "m"), ("vv", "w"))
+
+
+def _ocr_fold(text: str, reading: dict[int, int]) -> str:
+    text = text.translate(reading)
+    for pair, letter in _FOLD_PAIRS:
+        text = text.replace(pair, letter)
+    return text
+
+
+def _folded_match(domain: str, official: frozenset[str]) -> str | None:
+    """The label rules again, with stand-ins folded in host and brands alike.
+
+    The whole-domain near-miss rule catches ``0penai.com``, but a lure word
+    pushes ``0pena1-gift.com`` out of its range; folded, the brand is whole.
+    """
+    for reading in _READINGS:
+        folded = _ocr_fold(domain, reading)
+        if folded == domain:
+            continue
+        by_fold = {_ocr_fold(real, reading): real for real in sorted(official, reverse=True)}
+        hit = _label_match(folded, frozenset(by_fold))
+        if hit:
+            return by_fold[hit]
+    return None
 
 
 # Second-level labels under a two-letter country code that are a public
