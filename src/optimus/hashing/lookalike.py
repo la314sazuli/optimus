@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 
 from optimus.hashing.brand_owned import BRAND_OWNED_DOMAINS
@@ -85,8 +86,10 @@ def is_lookalike(
     return _label_match(domain, official) or _folded_match(domain, official)
 
 
-def _label_match(domain: str, official: frozenset[str]) -> str | None:
-    return _first_label_match(domain, official) or _inner_label_match(domain, official)
+def _label_match(domain: str, official: frozenset[str], *, near_miss: bool = True) -> str | None:
+    return _first_label_match(domain, official, near_miss=near_miss) or _inner_label_match(
+        domain, official, near_miss=near_miss
+    )
 
 
 # Stand-ins OCR and leetspeak use for the letters of a brand: "0pena1",
@@ -114,16 +117,45 @@ def _folded_match(domain: str, official: frozenset[str]) -> str | None:
 
     The whole-domain near-miss rule catches ``0penai.com``, but a lure word
     pushes ``0pena1-gift.com`` out of its range; folded, the brand is whole.
+    A folded reading must carry the brand itself: folding already pulls a
+    host toward a brand, and a near miss on top of it read ``iana.com`` as
+    llama.com. The i/l reading needs no stand-in at all, so it counts only
+    beside a lure word (``anthroplc-claim``, not ``openal-soft``).
     """
-    for reading in _READINGS:
+    for index, reading in enumerate(_READINGS):
         folded = _ocr_fold(domain, reading)
         if folded == domain:
             continue
-        by_fold = {_ocr_fold(real, reading): real for real in sorted(official, reverse=True)}
-        hit = _label_match(folded, frozenset(by_fold))
+        if index == len(_READINGS) - 1 and not _lure_beside_fold(domain):
+            continue
+        by_fold = _folded_brands(index, official)
+        hit = _label_match(folded, frozenset(by_fold), near_miss=False)
         if hit:
             return by_fold[hit]
     return None
+
+
+@functools.lru_cache(maxsize=16)
+def _folded_brands(index: int, official: frozenset[str]) -> dict[str, str]:
+    """Folded brand -> brand, built once per reading and brand set."""
+    reading = _READINGS[index]
+    return {_ocr_fold(real, reading): real for real in sorted(official, reverse=True)}
+
+
+def _lure_beside_fold(domain: str) -> bool:
+    """Whether one label carries both a lure word and an i or l to merge.
+
+    The TLD is left out (``ai`` is a lure word), and the lure word must share
+    a label with the token it vouches for: an ``api.`` subdomain says
+    nothing about ``openal-soft``. A stand-in in the lure word is read too
+    (``c1aim``).
+    """
+    for label in domain.split(".")[:-1]:
+        tokens = re.split(r"[-_]+", _ocr_fold(label, _READINGS[1]))
+        lures = [token for token in tokens if token in _LURE_WORDS]
+        if lures and any(token not in lures and ("i" in token or "l" in token) for token in tokens):
+            return True
+    return False
 
 
 # Second-level labels under a two-letter country code that are a public
@@ -147,7 +179,9 @@ _LURE_WORDS = frozenset(
 )  # fmt: skip
 
 
-def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
+def _inner_label_match(
+    domain: str, official: frozenset[str], *, near_miss: bool = True
+) -> str | None:
     """An official domain a host still passes for behind its first label.
 
     ``login.perplexity-claim.com`` hides the brand from the first-label rule
@@ -180,7 +214,8 @@ def _inner_label_match(domain: str, official: frozenset[str]) -> str | None:
             return real
         # A length gap of three or more already rules a near miss out.
         if (
-            len(real) >= 6
+            near_miss
+            and len(real) >= 6
             and abs(len(registrable) - len(real)) <= 2
             and _levenshtein(registrable, real) <= 2
         ):
@@ -220,7 +255,9 @@ def _lure_words(text: str) -> bool:
     return any(text[:i] in _LURE_WORDS and text[i:] in _LURE_WORDS for i in range(1, len(text)))
 
 
-def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
+def _first_label_match(
+    domain: str, official: frozenset[str], *, near_miss: bool = True
+) -> str | None:
     """An official domain whose brand the first label carries, or a near miss.
 
     Sorted: a set's order changes from one process to the next, and so did
@@ -234,7 +271,12 @@ def _first_label_match(domain: str, official: frozenset[str]) -> str | None:
         if first == real_sld:
             return real
         # Distance is at least the length gap; skip the quadratic table.
-        if len(real) >= 6 and abs(len(domain) - len(real)) <= 2 and _levenshtein(domain, real) <= 2:
+        if (
+            near_miss
+            and len(real) >= 6
+            and abs(len(domain) - len(real)) <= 2
+            and _levenshtein(domain, real) <= 2
+        ):
             return real
     return None
 
