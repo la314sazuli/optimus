@@ -126,9 +126,9 @@ def _folded_match(domain: str, official: frozenset[str]) -> str | None:
         folded = _ocr_fold(domain, reading)
         if folded == domain:
             continue
-        if index == len(_READINGS) - 1 and not _lure_beside_fold(domain):
-            continue
         by_fold = _folded_brands(index, official)
+        if index == len(_READINGS) - 1 and not _lure_beside_fold(domain, by_fold):
+            continue
         hit = _label_match(folded, frozenset(by_fold), near_miss=False)
         if hit:
             return by_fold[hit]
@@ -142,20 +142,29 @@ def _folded_brands(index: int, official: frozenset[str]) -> dict[str, str]:
     return {_ocr_fold(real, reading): real for real in sorted(official, reverse=True)}
 
 
-def _lure_beside_fold(domain: str) -> bool:
-    """Whether one label carries both a lure word and an i or l to merge.
+def _lure_beside_fold(domain: str, brands: dict[str, str]) -> bool:
+    """Whether one label carries a lure word beside the folded brand itself.
 
     The TLD is left out (``ai`` is a lure word), and the lure word must share
-    a label with the token it vouches for: an ``api.`` subdomain says
-    nothing about ``openal-soft``. A stand-in in the lure word is read too
-    (``c1aim``).
+    a label with the token that folds to the brand: neither an ``api.``
+    subdomain nor ``api-mirror.`` says anything about ``openal-soft``. A
+    stand-in in the lure word is read too (``c1aim``).
     """
+    slds = [folded.split(".")[0] for folded in brands]
     for label in domain.split(".")[:-1]:
         tokens = re.split(r"[-_]+", _ocr_fold(label, _READINGS[1]))
-        lures = [token for token in tokens if token in _LURE_WORDS]
-        if lures and any(token not in lures and ("i" in token or "l" in token) for token in tokens):
+        lures = {token for token in tokens if token in _LURE_WORDS}
+        if lures and any(
+            _carries_folded_brand(_ocr_fold(token, _READINGS[2]), slds)
+            for token in tokens
+            if token not in lures
+        ):
             return True
     return False
+
+
+def _carries_folded_brand(token: str, slds: list[str]) -> bool:
+    return any(sld in token if len(sld) >= 5 else sld == token for sld in slds)
 
 
 # Second-level labels under a two-letter country code that are a public
