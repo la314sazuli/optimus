@@ -11,6 +11,10 @@ homoglyphs.
 
 Keep this list to domains whose owner is documented; a wrong entry here hides
 a lure.
+
+Most of these are owner-controlled: the owner names every host under them,
+so a host there is never a lure. ``TENANT_HOSTS`` are the exceptions, where a
+third party picks the leading labels; ``is_lookalike`` judges those labels.
 """
 
 from __future__ import annotations
@@ -206,6 +210,18 @@ _GOOGLE_COUNTRY_SUFFIXES: tuple[str, ...] = (
     "ws",
 )
 
+# Brand-owned hosts under which a third party picks the leading labels: a
+# Cloud Storage bucket, a Firebase bucket, user content, an Azure OpenAI
+# resource.
+TENANT_HOSTS: frozenset[str] = frozenset(
+    {
+        "storage.googleapis.com",
+        "firebasestorage.googleapis.com",
+        "googleusercontent.com",
+        "openai.azure.com",
+    }
+)
+
 BRAND_OWNED_DOMAINS: frozenset[str] = frozenset(
     {
         # Google infrastructure: APIs, user content, analytics, ads, video.
@@ -222,8 +238,9 @@ BRAND_OWNED_DOMAINS: frozenset[str] = frozenset(
         # Cohere's API host (api.cohere.ai) and Together's (api.together.xyz).
         "cohere.ai",
         "together.xyz",
-        # Azure OpenAI resource endpoints (<resource>.openai.azure.com).
-        "openai.azure.com",
+        # Tenant hosts (see TENANT_HOSTS), listed here so the longest owned
+        # suffix of a host is the tenant one.
+        *TENANT_HOSTS,
         # Established companies one edit from a brand: Groq (AI inference),
         # data.ai (formerly App Annie), Replicated, Coherent Corp.
         "groq.com",

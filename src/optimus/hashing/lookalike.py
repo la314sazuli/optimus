@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from optimus.hashing.brand_owned import BRAND_OWNED_DOMAINS
+from optimus.hashing.brand_owned import BRAND_OWNED_DOMAINS, TENANT_HOSTS
 from optimus.hashing.unicode_fold import skeleton
 
 # Official domains of major AI companies — used for lookalike detection.
@@ -39,6 +39,7 @@ def is_lookalike(
     domain: str,
     official: frozenset[str] = OFFICIAL_AI_DOMAINS,
     owned: frozenset[str] = BRAND_OWNED_DOMAINS,
+    tenants: frozenset[str] = TENANT_HOSTS,
 ) -> str | None:
     """Return the official domain this domain is impersonating, or None.
 
@@ -55,10 +56,14 @@ def is_lookalike(
     if _official_parent(domain, official):
         return None
     # So is a domain the brand (or another established owner) holds, such as
-    # ``googleapis.com``, ``google.de`` or ``x.com``. Checked on the domain as
-    # written only: a homoglyph of one is a lure, caught below.
+    # ``googleapis.com``, ``google.de`` or ``x.com``, with every host under it,
+    # except where a third party picks the leading labels (a tenant host such
+    # as ``storage.googleapis.com``): those are judged. Checked on the domain
+    # as written only: a homoglyph of one is a lure, caught below.
     owner = _official_parent(domain, owned)
     if owner:
+        if owner not in tenants:
+            return None
         return _owned_subdomain_match(domain, owner, official)
 
     # A homoglyph (Cyrillic "\u0441" in "\u0441laude.ai", or "cl\u00e0ude.ai")
@@ -76,10 +81,11 @@ def is_lookalike(
         # passes for (the one in its leading labels, else the owner's).
         owner = _official_parent(folded, owned)
         if owner:
+            root = _official_parent(owner.split(".", 1)[1], owned) or owner
             return (
                 _owned_subdomain_match(folded, owner, official)
-                or _first_label_match(owner, official)
-                or owner
+                or _first_label_match(root, official)
+                or root
             )
         domain = folded
 
@@ -305,7 +311,38 @@ def _owned_subdomain_match(domain: str, owner: str, official: frozenset[str]) ->
     if domain == owner:
         return None
     leading = skeleton(domain[: -len(owner) - 1])
-    return _any_label_match(leading, official) or _any_label_match(leading + _PLACEHOLDER, official)
+    return (
+        _any_label_match(leading, official)
+        or _any_label_match(leading + _PLACEHOLDER, official)
+        or _tenant_near_miss(leading, official)
+    )
+
+
+_TENANT_TOKEN_SPLIT_RE = re.compile(r"[-_.]+")
+
+
+def _tenant_near_miss(leading: str, official: frozenset[str]) -> str | None:
+    """A long brand one edit away from a tenant-chosen token.
+
+    ``perplexiti.storage.googleapis.com`` has no registrable domain of its
+    own for the near-miss rule to compare, so each token is compared with
+    each brand label instead. One edit, and brands of seven letters or more
+    only: shorter brands sit one edit from words (``clause``, ``goggle``),
+    and two edits reach ``duplicate`` from ``replicate``.
+    """
+    tokens = set(_TENANT_TOKEN_SPLIT_RE.split(leading))
+    for real in sorted(official):
+        brand = real.split(".")[0]
+        if len(brand) < 7:
+            continue
+        for token in tokens:
+            if (
+                token != brand
+                and abs(len(token) - len(brand)) <= 1
+                and _levenshtein(token, brand) <= 1
+            ):
+                return real
+    return None
 
 
 # Stands in for the owned suffix: a reserved name (RFC 2606) no brand is near.
@@ -317,11 +354,13 @@ def _any_label_match(domain: str, official: frozenset[str]) -> str | None:
 
 
 def _official_parent(domain: str, official: frozenset[str]) -> str | None:
-    """The official domain ``domain`` is, or is a subdomain of, if any."""
-    for real in sorted(official):
-        if domain == real or domain.endswith("." + real):
-            return real
-    return None
+    """The longest official domain ``domain`` is, or is a subdomain of, if any.
+
+    Longest, so ``storage.googleapis.com`` wins over ``googleapis.com`` by
+    design rather than by sort order.
+    """
+    found = [real for real in official if domain == real or domain.endswith("." + real)]
+    return max(found, key=lambda real: (len(real), real)) if found else None
 
 
 def _levenshtein(a: str, b: str) -> int:

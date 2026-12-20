@@ -72,12 +72,12 @@ def test_subdomain_of_brand_owned_domain_is_not_a_lookalike(domain: str) -> None
         ("perplexity-claim.com", "perplexity.ai"),
         ("claude-pro.ai", "claude.ai"),
         ("openai-gift.xyz", "openai.com"),
-        # A brand in the labels a user names on an owned host stays flagged.
+        # A brand in the labels a tenant names on an owned host stays flagged.
         ("perplexity-claim.com.storage.googleapis.com", "perplexity.ai"),
         ("openai-gift.myres.openai.azure.com", "openai.com"),
         ("claude-pro.ai.lh3.googleusercontent.com", "claude.ai"),
-        ("x.ai-ssl.google-analytics.com", "x.ai"),
-        ("c\u043ehere-airdrop.googleapis.com".encode("idna").decode("ascii"), "cohere.com"),
+        ("x.ai-ssl.storage.googleapis.com", "x.ai"),
+        ("c\u043ehere-airdrop.storage.googleapis.com".encode("idna").decode("ascii"), "cohere.com"),
         # A near miss of an owned domain is not owned.
         ("g00gle.com", "google.com"),
         ("googleapis.co", "google.com"),
