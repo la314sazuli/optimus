@@ -1,9 +1,10 @@
 """Meta's own Llama site is not a lookalike of llama.com.
 
-``llama.meta.com`` sits under the brand-owned ``meta.com``, and the rule for
-the labels in front of an owned domain read its ``llama`` label as a lure.
-Meta holds both, so the host and its subdomains are clean; a lure in front
-of it, or any other label of meta.com that carries a brand, is still caught.
+``llama.meta.com`` sits under ``meta.com``, and the rule for the labels in
+front of an owned domain read its ``llama`` label as a lure. meta.com is
+owner-controlled (only Meta names hosts under it), so every host there is
+clean, ``llama.developer.meta.com`` included; lookalikes of meta.com and
+lures that only mention it are still caught.
 """
 
 from __future__ import annotations
@@ -13,7 +14,15 @@ import pytest
 from optimus.hashing.lookalike import is_lookalike
 
 
-@pytest.mark.parametrize("host", ["llama.meta.com", "www.llama.meta.com", "about.meta.com"])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "llama.meta.com",
+        "www.llama.meta.com",
+        "llama.developer.meta.com",
+        "about.meta.com",
+    ],
+)
 def test_meta_llama_site_is_clean(host: str) -> None:
     assert is_lookalike(host) is None
 
@@ -21,9 +30,8 @@ def test_meta_llama_site_is_clean(host: str) -> None:
 @pytest.mark.parametrize(
     ("host", "brand"),
     [
-        ("llama-gift.meta.com", "llama.com"),
-        ("openai.meta.com", "openai.com"),
-        ("perplexity-claim.llama.meta.com", "perplexity.ai"),
+        ("llama.met\u0430.com", "llama.com"),
+        ("llama.developer.meta.com.verify.xyz", "llama.com"),
         ("llama.meta.com.verify.xyz", "llama.com"),
         ("llama-meta.com", "llama.com"),
     ],

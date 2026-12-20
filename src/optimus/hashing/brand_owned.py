@@ -250,8 +250,6 @@ BRAND_OWNED_DOMAINS: frozenset[str] = frozenset(
         # Established domains whose name equals a brand's first label.
         "x.com",
         "meta.com",
-        # Meta's own Llama site, under meta.com: its "llama" label is no lure.
-        "llama.meta.com",
         "gemini.com",
         # Ollama (ollama.com, ollama.ai): "ollama" carries "llama".
         "ollama.com",
