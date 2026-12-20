@@ -35,6 +35,28 @@ def analyze_ocr(monkeypatch: pytest.MonkeyPatch, text: str) -> dict[str, object]
     return ocr_extract.analyze_image(b"img")
 
 
+def ocr_urls(monkeypatch: pytest.MonkeyPatch, text: str) -> list[str]:
+    """The URLs ``analyze_image`` extracts from an image whose OCR output is ``text``."""
+    urls = analyze_ocr(monkeypatch, text)["urls"]
+    assert isinstance(urls, list)
+    return urls
+
+
+# Strong scam text: a link beside it earns the URL bonus unless it is trusted.
+_BONUS_TEXT = "Claim your free reward"
+
+
+def earns_url_bonus(*urls: str) -> bool:
+    """Whether a link to any of ``urls`` raises the score of scam text.
+
+    The public face of the trust check: a trusted official page (an exact
+    official host, not a Discord invite path) earns no bonus; anything else
+    does.
+    """
+    alone = ocr_extract.find_phishing_signals(_BONUS_TEXT)[1]
+    return ocr_extract.find_phishing_signals(_BONUS_TEXT, urls=list(urls))[1] > alone
+
+
 def lookalike_targets(text: str) -> set[str]:
     """Official domains impersonated by any host extracted from ``text``."""
     targets: set[str] = set()

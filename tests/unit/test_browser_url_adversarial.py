@@ -11,18 +11,9 @@ from __future__ import annotations
 import pytest
 
 from optimus.hashing.lookalike import is_lookalike
-from optimus.hashing.ocr_extract import (
-    _has_untrusted_url,
-    _is_trusted_url,
-    _repair_urls,
-    extract_urls,
-    normalize_domain,
-)
+from optimus.hashing.ocr_extract import normalize_domain
 from optimus.hashing.url_path import as_http_url, routed_path
-
-
-def _urls(text: str) -> list[str]:
-    return extract_urls(_repair_urls(text))
+from tests.unit.ocr_unicode_helpers import earns_url_bonus, ocr_urls
 
 
 @pytest.mark.parametrize(
@@ -49,8 +40,10 @@ def test_scheme_case_and_slash_runs_reach_the_real_host(written: str, host: str)
         "Claim at https:\\\\perplexity-claim.com\\gift now",
     ],
 )
-def test_lure_with_odd_scheme_is_flagged_end_to_end(text: str) -> None:
-    domains = [normalize_domain(u) for u in _urls(text)]
+def test_lure_with_odd_scheme_is_flagged_end_to_end(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    domains = [normalize_domain(u) for u in ocr_urls(monkeypatch, text)]
     assert "perplexity-claim.com" in domains
     assert is_lookalike("perplexity-claim.com") == "perplexity.ai"
 
@@ -63,8 +56,10 @@ def test_lure_with_odd_scheme_is_flagged_end_to_end(text: str) -> None:
         "go https:\\\\discord.com\\invite\\abc now",
     ],
 )
-def test_backslash_scheme_does_not_earn_a_trusted_host(text: str) -> None:
-    assert _has_untrusted_url(_urls(text))
+def test_backslash_scheme_does_not_earn_a_trusted_host(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    assert earns_url_bonus(*ocr_urls(monkeypatch, text))
 
 
 @pytest.mark.parametrize(
@@ -85,7 +80,7 @@ def test_backslash_scheme_does_not_earn_a_trusted_host(text: str) -> None:
 )
 def test_discord_risky_path_survives_browser_normalisation(url: str) -> None:
     assert normalize_domain(url) == "discord.com"
-    assert not _is_trusted_url(url)
+    assert earns_url_bonus(url)
 
 
 @pytest.mark.parametrize(
@@ -100,11 +95,11 @@ def test_discord_risky_path_survives_browser_normalisation(url: str) -> None:
     ],
 )
 def test_ordinary_trusted_urls_stay_trusted(url: str) -> None:
-    assert _is_trusted_url(url)
+    assert not earns_url_bonus(url)
 
 
-def test_prose_with_a_bare_scheme_is_not_a_url() -> None:
-    assert _urls("Error HTTP: 404, retry") == []
+def test_prose_with_a_bare_scheme_is_not_a_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ocr_urls(monkeypatch, "Error HTTP: 404, retry") == []
 
 
 @pytest.mark.parametrize(
