@@ -84,6 +84,12 @@ _PHRASE_RULES: tuple[tuple[str, int, re.Pattern[str]], ...] = (
     ("scam_phrase", 3, re.compile(r"connect\s+your\s+wallet", re.I)),
 )
 
+
+def signal_rule_patterns() -> tuple[re.Pattern[str], ...]:
+    """Every signal and phrase rule's pattern, for checks that track them."""
+    return tuple(pattern for _, _, pattern in _SIGNAL_RULES + _PHRASE_RULES)
+
+
 # Risk level thresholds based on total score.
 _RISK_THRESHOLDS: tuple[tuple[int, str], ...] = (
     (7, "critical"),

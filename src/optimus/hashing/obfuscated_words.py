@@ -44,7 +44,9 @@ _RULE_WORDS = (
     "sora", "staff", "steam", "support", "team", "the", "this", "time", "to", "verify",
     "wallet", "you", "your",
 )  # fmt: skip
-_RULE_WORD_RE = re.compile("|".join(sorted(_RULE_WORDS, key=len, reverse=True)), re.I)
+# Public for the check that the rules and this list do not drift apart.
+RULE_WORDS: frozenset[str] = frozenset(_RULE_WORDS)
+_LONGEST_RULE_WORD = max(map(len, _RULE_WORDS))
 
 
 def _unleet(text: str, table: dict[int, int]) -> str:
@@ -55,6 +57,40 @@ def _unleet(text: str, table: dict[int, int]) -> str:
         return token.translate(table)
 
     return _MIXED_WORD.sub(word, text)
+
+
+def _split_rule_words(word: str) -> str:
+    """``word`` with the rule words it is made of split apart, if any.
+
+    Rule words count only when they cover the whole run ("login",
+    "claimyourfree") or form a chain of two or more that reaches its end
+    ("pleaseclaimyourfree" -> "please claim your free"). A rule word inside
+    a longer word is no rule word: "collect" in "collection", "password" in
+    "passwords". Linear: one pass from the end, a bounded look-ahead each.
+    """
+    lower = word.lower()
+    n = len(lower)
+    # count[i]: words in the cover of lower[i:] by rule words (longest word
+    # first at each position), or 0 if it has none; nxt[i]: where that
+    # first word ends.
+    count = [0] * (n + 1)
+    nxt = [0] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        for size in range(min(_LONGEST_RULE_WORD, n - i), 0, -1):
+            end = i + size
+            if lower[i:end] in RULE_WORDS and (end == n or count[end]):
+                count[i] = 1 + count[end] if end < n else 1
+                nxt[i] = end
+                break
+    start = 0 if count[0] else next((i for i in range(n) if count[i] >= 2), n)
+    if start == n:
+        return word
+    pieces = [word[:start]] if start else []
+    i = start
+    while i < n:
+        pieces.append(word[i : nxt[i]])
+        i = nxt[i]
+    return " ".join(pieces)
 
 
 def _joiner(table: dict[int, int]) -> Callable[[re.Match[str]], str]:
@@ -76,7 +112,7 @@ def _joiner(table: dict[int, int]) -> Callable[[re.Match[str]], str]:
                 j += 1
             if j - i >= 2:  # three or more single characters
                 word = _unleet("".join(parts[i : j + 1]), table)
-                out.append(" " + _RULE_WORD_RE.sub(r" \g<0> ", word) + " ")
+                out.append(" " + _split_rule_words(word) + " ")
             else:
                 out.append(
                     "".join(p + s for p, s in zip(parts[i : j + 1], seps[i:j], strict=False))

@@ -12,8 +12,8 @@ import re
 
 import pytest
 
-from optimus.hashing import obfuscated_words
-from optimus.hashing.ocr_extract import _PHRASE_RULES, _SIGNAL_RULES, find_phishing_signals
+from optimus.hashing.obfuscated_words import RULE_WORDS
+from optimus.hashing.ocr_extract import find_phishing_signals, signal_rule_patterns
 
 URL = ["https://evil.example"]
 PLAIN = "Claim your free Nitro"
@@ -80,10 +80,10 @@ def test_ordinary_text_gains_no_signal(text: str) -> None:
 
 
 def test_every_rule_word_is_known_to_the_splitter() -> None:
-    # A word added to a rule but not to _RULE_WORDS would stay glued in a
+    # A word added to a rule but not to RULE_WORDS would stay glued in a
     # spelled-out run, so the two lists must not drift apart.
     words: set[str] = set()
-    for _, _, pattern in _SIGNAL_RULES + _PHRASE_RULES:
+    for pattern in signal_rule_patterns():
         source = re.sub(r"\\[sbd]|\{\d+\}|\[[^\]]*\]", " ", pattern.pattern)
         words.update(w.lower() for w in re.findall(r"[A-Za-z]{2,}", source))
-    assert words <= set(obfuscated_words._RULE_WORDS)
+    assert words <= RULE_WORDS
