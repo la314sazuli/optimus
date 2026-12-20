@@ -66,7 +66,25 @@ def _split_rule_words(word: str) -> str:
     "claimyourfree") or form a chain of two or more that reaches its end
     ("pleaseclaimyourfree" -> "please claim your free"). A rule word inside
     a longer word is no rule word: "collect" in "collection", "password" in
-    "passwords". Linear: one pass from the end, a bounded look-ahead each.
+    "passwords". A chain of two or more may end in a plural ("claimyourgifts",
+    "freerewards"); one plural rule word alone stays whole.
+    """
+    split = _split_cover(word, 1)
+    if split != word:
+        return split
+    for tail in ("es", "s"):
+        if word.lower().endswith(tail) and len(word) > len(tail):
+            head = word[: -len(tail)]
+            split = _split_cover(head, 2)
+            if split != head:
+                return split + word[-len(tail) :]
+    return word
+
+
+def _split_cover(word: str, fewest: int) -> str:
+    """``word`` split into a cover or end chain of ``fewest``+ rule words.
+
+    Linear: one pass from the end, a bounded look-ahead each.
     """
     lower = word.lower()
     n = len(lower)
@@ -82,7 +100,10 @@ def _split_rule_words(word: str) -> str:
                 count[i] = 1 + count[end] if end < n else 1
                 nxt[i] = end
                 break
-    start = 0 if count[0] else next((i for i in range(n) if count[i] >= 2), n)
+    if count[0] >= fewest:
+        start = 0
+    else:
+        start = next((i for i in range(1, n) if count[i] >= max(2, fewest)), n)
     if start == n:
         return word
     pieces = [word[:start]] if start else []
