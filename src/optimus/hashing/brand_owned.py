@@ -224,6 +224,12 @@ BRAND_OWNED_DOMAINS: frozenset[str] = frozenset(
         "together.xyz",
         # Azure OpenAI resource endpoints (<resource>.openai.azure.com).
         "openai.azure.com",
+        # Established companies one edit from a brand: Groq (AI inference),
+        # data.ai (formerly App Annie), Replicated, Coherent Corp.
+        "groq.com",
+        "data.ai",
+        "replicated.com",
+        "coherent.com",
         # Established domains whose name equals a brand's first label.
         "x.com",
         "meta.com",
