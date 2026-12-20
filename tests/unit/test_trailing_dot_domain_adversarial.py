@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from optimus.hashing.ocr_extract import _is_trusted_url, is_lookalike, normalize_domain
+from optimus.hashing.ocr_extract import find_phishing_signals, is_lookalike, normalize_domain
 from tests.unit.ocr_unicode_helpers import scan_qr
 
 DOTS = ["\u3002", "\uff0e", "\uff61", ".\u3002", "\u3002."]
@@ -36,7 +36,12 @@ def test_lure_with_unicode_root_dot_is_still_flagged(dot: str) -> None:
 
 @pytest.mark.parametrize("dot", ["\u3002", "\uff0e", "\uff61"])
 def test_official_host_with_unicode_root_dot_is_trusted(dot: str) -> None:
-    assert _is_trusted_url(f"https://openai.com{dot}/")
+    # Trusted: a link to it adds no URL bonus to scam text.
+    text = "Claim your free reward"
+    with_link = find_phishing_signals(text, urls=[f"https://openai.com{dot}/"])
+    assert with_link == find_phishing_signals(text)
+    # The same text beside an untrusted link does earn it.
+    assert find_phishing_signals(text, urls=["https://evil.example/"])[1] > with_link[1]
 
 
 @pytest.mark.parametrize("dot", ["\u3002", "\uff61"])
