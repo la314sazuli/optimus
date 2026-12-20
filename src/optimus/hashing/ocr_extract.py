@@ -311,6 +311,11 @@ def _repair_urls(text: str) -> str:
 
     Text with a hyphen lookalike inside a word is returned twice, one line
     per reading (see _HYPHEN_LOOKALIKE), so URLs from both are extracted.
+    An ideographic stop left between two host characters adds one more
+    reading with it as a dot, as a browser reads it ("perplexity\u3002claim.com").
+
+    The result is for URL extraction only: the readings are joined by
+    newlines, so score signals and show text on the original, never on this.
     """
     folded = fold_text(text)
     joined = _HYPHEN_LOOKALIKE.sub("-", folded)
@@ -320,7 +325,15 @@ def _repair_urls(text: str) -> str:
         for pattern, replacement in _DEFANG_REPLACEMENTS:
             result = pattern.sub(replacement, result)
         repaired.append(result)
+        dotted = _HOST_STOP.sub(".", result)
+        if dotted != result:
+            repaired.append(dotted)
     return "\n".join(repaired)
+
+
+# An ideographic stop with an ASCII host character on each side: CJK prose
+# has CJK text around its stops, so only a host joined this way is re-read.
+_HOST_STOP = re.compile(r"(?<=[A-Za-z0-9-])[\u3002\uff61](?=[A-Za-z0-9])")
 
 
 # ---------------------------------------------------------------------------

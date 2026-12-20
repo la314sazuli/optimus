@@ -6,7 +6,8 @@ Input is already Unicode-folded and defang-repaired (see ``ocr_extract``).
 from __future__ import annotations
 
 import re
-import unicodedata
+
+from optimus.hashing.combining_marks import COMBINING_MARK_RANGES
 
 # Domain endings a scheme-less address must end in to count as a URL. OCR'd
 # prose is full of "word.word" (a missed space after a full stop, "e.g",
@@ -37,7 +38,7 @@ _ENDING_RE = re.compile(f"(?:{_URL_ENDINGS})", re.IGNORECASE)
 # letter, in any script, is a host character: a single lookalike letter from
 # a script nobody listed (Cherokee, Coptic, Lisu ...) must not cut
 # "perplex?ty-claim.com" down to its "ty-claim.com" tail.
-_NO_SPACE_RANGES: tuple[tuple[int, int], ...] = (
+NO_SPACE_RANGES: tuple[tuple[int, int], ...] = (
     (0x0E00, 0x0EFF),  # Thai, Lao
     (0x1000, 0x109F),  # Myanmar
     (0x1100, 0x11FF),  # Hangul Jamo
@@ -65,29 +66,8 @@ def _char_class(ranges: list[tuple[int, int]] | tuple[tuple[int, int], ...]) -> 
     return "".join(f"{chr(lo)}-{chr(hi)}" if hi > lo else chr(lo) for lo, hi in ranges)
 
 
-def _combining_mark_ranges() -> list[tuple[int, int]]:
-    """Every combining mark (Mn, Mc, Me) outside the no-space scripts.
-
-    Built once at import (~25 ms): ``re`` has no ``\\p{M}``, and a mark from
-    any block (U+20D0, U+1AB0, a Hebrew point ...) splits a host just as an
-    unlisted letter would. No marks exist above U+1FFFF except the variation
-    selectors, which unicode_fold already removed.
-    """
-    ranges: list[tuple[int, int]] = []
-    for code in range(0x0300, 0x20000):
-        if unicodedata.category(chr(code))[0] != "M":
-            continue
-        if any(lo <= code <= hi for lo, hi in _NO_SPACE_RANGES):
-            continue
-        if ranges and ranges[-1][1] == code - 1:
-            ranges[-1] = (ranges[-1][0], code)
-        else:
-            ranges.append((code, code))
-    return ranges
-
-
-_NO_SPACE_SCRIPTS = _char_class(_NO_SPACE_RANGES)
-_MARKS = _char_class(_combining_mark_ranges())
+_NO_SPACE_SCRIPTS = _char_class(NO_SPACE_RANGES)
+_MARKS = _char_class(COMBINING_MARK_RANGES)
 # A letter or digit outside those scripts, or a combining mark.
 HOST_CHAR = f"(?:(?![{_NO_SPACE_SCRIPTS}])[^\\W_]|[{_MARKS}])"
 # A DNS label is at most 63 characters. Taken possessively, like the run
