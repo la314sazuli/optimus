@@ -39,3 +39,21 @@ def test_underlined_scam_text_scores_like_plain_text(text: str) -> None:
 )
 def test_underscore_inside_an_identifier_still_joins_words(text: str) -> None:
     assert find_phishing_signals(text) == ([], 0, "none")
+
+
+@pytest.mark.parametrize(
+    ("text", "as_written"),
+    [
+        ("Plans: Free | Pro | Team", "Plans: Free / Pro / Team"),
+        ("Sign | In | Help", "Sign / In / Help"),
+        ("Free * Pro", "Free / Pro"),
+        ("Free ~ Pro", "Free / Pro"),
+        ("Home | Sign In | Help", "Home / Sign In / Help"),
+    ],
+)
+def test_lone_separator_between_spaces_stays_a_separator(text: str, as_written: str) -> None:
+    # Review of #95: a "|", "*" or "~" with whitespace on both sides is a
+    # table or menu separator, not formatting, so no phrase rule reads
+    # across it ("Sign | In" is not "sign in").
+    urls = ["pricing.example"]
+    assert find_phishing_signals(text, urls=urls) == find_phishing_signals(as_written, urls=urls)

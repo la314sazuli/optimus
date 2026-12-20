@@ -12,7 +12,9 @@ import re
 #
 # Between two letters a mark is read both ways: deleted, as Discord renders
 # "cl**aim**" and "fr||ee||" as one word, and as a space, as a reader splits
-# "**Claim**your**free**Pro". Elsewhere it is a space.
+# "**Claim**your**free**Pro". Elsewhere it is a space, except a lone mark
+# between spaces: that is a table or menu separator ("Free | Pro | Team",
+# "Sign | In"), kept as written so no phrase rule reads across it.
 _EMPHASIS_MARKS = re.compile(r"[*~|`]+")
 # Each run of "_" is taken whole, once, from its start (a bare "(_+)" retried
 # every suffix of a long run: quadratic), and the text between the pair stops
@@ -29,6 +31,16 @@ def _inside_word(text: str, start: int, end: int) -> bool:
         and end < len(text)
         and bool(_LETTER_OR_DIGIT.match(text, start - 1))
         and bool(_LETTER_OR_DIGIT.match(text, end))
+    )
+
+
+def _lone_separator(text: str, start: int, end: int) -> bool:
+    return (
+        end - start == 1
+        and start > 0
+        and end < len(text)
+        and text[start - 1].isspace()
+        and text[end].isspace()
     )
 
 
@@ -49,6 +61,13 @@ def strip_markdown_marks(text: str) -> str:
             return opener + match[2] + closer
 
         unpaired = _UNDERSCORE_PAIR.sub(pair, text)
-        return _EMPHASIS_MARKS.sub(lambda m: mark(unpaired, m.start(), m.end()), unpaired)
+        return _EMPHASIS_MARKS.sub(
+            lambda m: (
+                m[0]
+                if _lone_separator(unpaired, m.start(), m.end())
+                else mark(unpaired, m.start(), m.end())
+            ),
+            unpaired,
+        )
 
     return reading(join=True) + _READING_BREAK + reading(join=False)
