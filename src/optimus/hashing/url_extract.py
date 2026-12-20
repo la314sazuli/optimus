@@ -211,7 +211,7 @@ def _trim_path(tail: str, opened: bool) -> str:
     return tail.rstrip("_") if opened else tail
 
 
-def _with_mains_reading(host: str) -> list[str]:
+def _with_mains_reading(host: str, closed: bool) -> list[str]:
     """``host``, plus what main read when the run started right after "_".
 
     "_" is a word character, so main's word boundary could not start a host
@@ -219,9 +219,13 @@ def _with_mains_reading(host: str) -> list[str]:
     "Dr._github.com-claude-pro.ai" was "com-claude-pro.ai", and
     "x_known-api.cohere.ai" was "api.cohere.ai" (not "cohere.ai", which the
     TLD-swap rule flags). That reading is kept beside the whole run.
+
+    A run "_" also ``closed`` is markup around a whole host
+    ("__my-pro.com__"), so a cut at "-" there would invent a domain
+    ("pro.com"); only a cut at ".", which reads the parent domain, is kept.
     """
     name = host.split("/", 1)[0]
-    cut = re.search(r"[-.]", name)
+    cut = re.search(r"\." if closed else r"[-.]", name)
     rest = host[cut.end() :] if cut else ""
     return [host, rest] if "." in rest.split("/", 1)[0] else [host]
 
@@ -242,7 +246,8 @@ def extract_urls(text: str) -> list[str]:
             after_underscore = match.start() > 0 and text[match.start() - 1] == "_"
             for host, first in hosts:
                 second = after_underscore and first
-                candidates += _with_mains_reading(host) if second else [host]
+                closed = text.startswith("_", consumed)
+                candidates += _with_mains_reading(host, closed) if second else [host]
         else:
             candidates = [match.group()]
         for candidate in candidates:

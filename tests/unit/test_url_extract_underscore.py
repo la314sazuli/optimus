@@ -51,3 +51,29 @@ def test_underscore_wrapped_lure_is_flagged(monkeypatch: pytest.MonkeyPatch) -> 
     )
     analysis = analyze_image(b"")
     assert [entry["domain"] for entry in analysis["lookalikes"]] == ["perplexity-claim.com"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("__my-pro.com__", ["my-pro.com"]),
+        ("_my-pro.com_", ["my-pro.com"]),
+        ("__my-pro.com/x__", ["my-pro.com/x"]),
+    ],
+)
+def test_wrapped_host_gets_no_second_reading(text: str, expected: list[str]) -> None:
+    # Review of #94: a run closed by "_" is markup around a whole host, so
+    # no "pro.com" (a grok.com near miss) is cut out of "__my-pro.com__".
+    assert extract_urls(text) == expected
+
+
+def test_run_only_opened_by_underscore_keeps_mains_reading() -> None:
+    assert extract_urls("snake_my-pro.com") == ["my-pro.com", "pro.com"]
+
+
+def test_wrapped_host_still_gets_its_parent_reading() -> None:
+    # A closing "_" must not hide the lure main read at the first ".".
+    assert extract_urls("Dr._github.com-claude-pro.ai_") == [
+        "github.com-claude-pro.ai",
+        "com-claude-pro.ai",
+    ]
